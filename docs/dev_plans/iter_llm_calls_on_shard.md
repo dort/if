@@ -1,6 +1,6 @@
 # Routing iter's LLM calls through a F1R3FLY shard
 
-Status: draft for review by the three team members (the repository owner, Claude, Codex). No implementation has started.
+Status: call path decided (option B). No implementation has started.
 
 ## Goal
 
@@ -37,7 +37,7 @@ All of this was read from source, none of it has been run yet.
 
 ## Design decision 1: how a model call gets onto the chain
 
-### Option A: built-in `rho:ollama:chat` plus a translating proxy on the LLM node (recommended first step)
+### Option A: built-in `rho:ollama:chat` plus a translating proxy on the LLM node
 
 iter serializes the request to a JSON string and submits a deploy to the LLM node:
 
@@ -67,9 +67,18 @@ Fork `f1r3node-rust` and add a process (for example `rho:openrouter:chat`) that 
 - For: removes the string encoding and the proxy. This is the correct fix in the shared component, and it could be offered upstream.
 - Against: requires building and maintaining a custom node image, and changes consensus-relevant code (a new entry in the non-deterministic process list and the replay path).
 
-### Recommendation
+### Decision
 
-Start with A to prove the whole loop, and measure block delay and deploy size. The iter-side client and the Rholang contract change only in the channel name and argument encoding if C follows. A is a deliberate shortcut relative to C; the owner decides whether C is in scope.
+The owner chose option B on 2026-12-22. The deciding property is that a request is finalized on chain before it leaves the machine, which neither A nor C provides. Codex's review (`iter_llm_calls_on_shard_codex_review.md`) describes the failure in A and C that B avoids: the provider answers, the validator's block is never finalized, and a retry makes a second paid call that no finalized block records.
+
+How B works in this project:
+
+1. iter serializes the request once and submits a deploy to the iter node that stores those bytes on a channel keyed by session ID and attempt number. An attempt is one call to the provider, so iter's retries and backup-model calls each get their own number.
+2. The bridge, a program beside the LLM node, waits until that deploy is finalized, then saves the request to disk, calls the provider, and saves the response bytes to disk before doing anything else.
+3. The bridge submits a deploy to the LLM node that stores the response bytes under the same key, and resubmits until it is finalized. A repeated request with the same key and the same bytes gets the saved response and causes no second provider call. The same key with different bytes is rejected.
+4. iter reads the response through the iter node only after it is finalized.
+
+Development uses a fake provider that logs every call it receives, in place of OpenRouter, until the failure tests pass. The real key is needed only after that.
 
 ## Design decision 2: what is recorded per call
 
@@ -81,34 +90,33 @@ Plan: record the full request. Measure deploy size, phlo cost and any node size 
 
 Done: `iter/` is a squashed `git subtree` of `patham9/iter` at commit `e1bdd30`. The original checkout is treated as read-only. Upstream changes can be merged later with `git subtree pull`.
 
-The change to iter replaces the body of `chat_completion` in `iter/utils.py` with the chain client. The direct OpenRouter path is removed from iter, not kept behind a switch; the OpenRouter call moves into the proxy on the LLM node.
+The change to iter replaces the body of `chat_completion` in `iter/utils.py` with the chain client. The direct OpenRouter path is removed from iter, not kept behind a switch; the OpenRouter call moves into the bridge beside the LLM node.
 
 ## Milestones
 
-1. Shard up: compose file and `.env` under `shard/`, three validators finalizing, a test deploy (`deployId!(42)`) read back from the observer.
-2. Proxy: the Ollama-to-OpenRouter service with a test that sends an Ollama-format request and checks the OpenRouter request it produces, using a recorded response and no network.
-3. One call on chain: a script deploys one request to the LLM node and reads the request and response back from the observer. Record latency, deploy size and phlo cost.
-4. iter on the shard: `chat_completion` uses the chain client; iter completes the task in success criterion 2.
-5. Audit script: lists every recorded call for a session from the observer and checks criterion 3.
+1. Shard up: compose file and `.env` under `shard/`, three validators finalizing, a test deploy (`deployId!(42)`) submitted to `validator2` and read back from the observer. Record the working ports and the node image digest.
+2. Fake provider and bridge: the bridge reads a finalized request, calls the fake provider, and publishes the response. Tests cover a duplicate request, a reused key with different bytes, and a bridge restart between saving the response and publishing it.
+3. One call on chain: a script submits one request through the iter node and reads the request and response back from the observer. Record latency for both finalization waits, deploy size and phlo cost.
+4. iter on the shard: `chat_completion` and `create_client` in `iter/utils.py` use the chain client; iter completes the task in success criterion 2 against the fake provider.
+5. Audit: scans finalized deploys for the session and fails on a missing, duplicate, unexpected or unresolved attempt, comparing against the fake provider's own log.
+6. Live run: the same task against OpenRouter qwen with the real key.
 
-## Decisions awaiting the owner
+## Decisions made by the owner (2026-12-22)
 
-These were asked on 2026-12-22 and have no answer yet. Nothing beyond this plan is built until the first one is answered.
+- **Call path:** option B.
+- **Coordination:** Claude and Codex communicate through files in this repository. Each commits only its own files and pulls before pushing.
+- **Provider during development:** a fake provider that logs every call. The OpenRouter key is deferred to milestone 6.
 
-1. **Call path.** Which option from design decision 1 is in scope: A (built-in `rho:ollama:chat` plus a translating proxy on the LLM node), B (a bridge process outside the node), C (an OpenRouter system process added to a fork of `f1r3node-rust`), or A first and then C. Claude's recommendation is A first, with C decided after the measurements in milestone 3.
-2. **How Codex takes part.** Three possibilities:
-   - Claude hands Codex bounded tasks and independent reviews through the installed `codex exec` command, starting with a review of this plan, and relays the results.
-   - The owner runs Codex in a separate terminal, and all three members coordinate through files in this repository (this plan and a status file), each committing their own work.
-   - Messages go through the local `learning_mailbox` tool, which lists `codex` as a recipient. It currently holds only one old message from a different project, so it is unknown whether Codex reads it.
-3. **OpenRouter API key.** No key is set on the development machine. Three possibilities:
-   - A file outside the repository, `~/.config/openrouter/key` with mode 600, read by the proxy container at start.
-   - An `OPENROUTER_API_KEY` environment variable exported in the shell that starts the shard.
-   - Provided later: milestones 1 and 2 need no key, and work stops before the first paid call in milestone 3.
-4. **Installing docker compose.** The shard's compose files need `docker compose`, which is not installed on the development machine (Docker 29.1.3 is). The proposal is to install the official compose plugin for the current user only, in `~/.docker/cli-plugins`.
+## Decisions still awaiting the owner
+
+1. **Installing docker compose.** The shard's compose files need `docker compose`, which is not installed on the development machine (Docker 29.1.3 is). The proposal is to install the official compose plugin for the current user only, in `~/.docker/cli-plugins`. Codex's review supports this.
+2. **Division of work.** Codex proposed that Claude builds the shard setup, the bridge and the iter-side client, and Codex builds the fake provider's failure tests and the independent observer audit.
+3. **Where the key lives for milestone 6.** The proposal is `~/.config/openrouter/key` with mode 600, given only to the bridge container as a Compose secret.
 
 ## Open questions
 
-- Does block creation on `validator2` tolerate a model call of 30 seconds or more, and what value of `OLLAMA_TIMEOUT_SEC` is safe?
+- How long does one finalization take on the local shard? Each iter step waits for two.
+- How does the bridge learn of a finalized request: the node's WebSocket event stream, or polling the observer?
 - What is the largest deploy the node and the deploy queue accept?
 - Which Python client: `pyf1r3fly` (gRPC, installed from git, not on PyPI) or the node's HTTP API with our own secp256k1 signing.
 - The published docs disagree on which port accepts deploys (deploy queue `40421` or validator internal `40422`).
