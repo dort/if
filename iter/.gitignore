@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+
+channels/.runtime/
+experience.json
+loop_state.json
+memory/
+
+*.pid
+*.sock
+*.log
+.env
+.DS_Store
+openrouterrun.sh
