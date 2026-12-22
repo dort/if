@@ -1,2 +1,3 @@
 # pyf1r3fly is not published on PyPI. It is licensed GPL-3.0.
-pyf1r3fly @ git+https://github.com/F1R3FLY-io/pyf1r3fly.git@ec78bbbd762b91cb492f76f34cf23017d6ffec34
+# Installed from a source archive of one commit, which needs no git program.
+pyf1r3fly @ https://github.com/F1R3FLY-io/pyf1r3fly/archive/ec78bbbd762b91cb492f76f34cf23017d6ffec34.tar.gz

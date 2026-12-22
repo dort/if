@@ -6,7 +6,7 @@ a response record. A request is sent to the provider only after the deploy that
 recorded it is finalized.
 
 Usage:
-    python -m chain_llm.bridge --state-dir DIR --node-grpc-port 40421 \
+    python -m chain_llm.bridge --state-dir DIR --node-grpc-address 127.0.0.1:40421 \
         --signing-key-file FILE --iter-public-key HEX --provider-url URL \
         [--provider-key-file FILE] [--start-height N] [--send-attempt-headers]
 
@@ -52,6 +52,19 @@ def write_durably(path, data):
     os.replace(temporary, path)
 
 
+def wait_for_provider_key(path):
+    """Returns the provider API key once the file holds one. The key is entered by
+    hand after the bridge has started, so the file is absent or empty at first."""
+    announced = False
+    while not (path.exists() and path.read_text().strip()):
+        if not announced:
+            print(f"waiting for the provider key to be written to {path}", flush=True)
+            announced = True
+        time.sleep(1)
+    print("provider key read", flush=True)
+    return path.read_text().strip()
+
+
 def well_formed(request):
     """True if a request record has the fields and value shapes the bridge relies on."""
     session, attempt, body = request.get("session"), request.get("attempt"), request.get("body")
@@ -75,9 +88,9 @@ class Bridge:
         self.public_key = self.key.get_public_key().to_hex()
         self.iter_public_key = arguments.iter_public_key
         self.provider_url = arguments.provider_url
-        self.provider_key = Path(arguments.provider_key_file).read_text().strip() if arguments.provider_key_file else None
+        self.provider_key = wait_for_provider_key(Path(arguments.provider_key_file)) if arguments.provider_key_file else None
         self.send_attempt_headers = arguments.send_attempt_headers
-        self.client = records.connect(arguments.node_grpc_port)
+        self.client = records.connect(arguments.node_grpc_address)
         self.requests = {}          # request deploy ID -> request record, finalized and not yet answered on chain
         self.answered = set()       # request deploy IDs that have a finalized response record
 
@@ -188,11 +201,12 @@ class Bridge:
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--state-dir", required=True)
-    parser.add_argument("--node-grpc-port", type=int, required=True, help="gRPC port of the bridge's own node")
+    parser.add_argument("--node-grpc-address", required=True, help="host:port of the gRPC API of the bridge's own node")
     parser.add_argument("--signing-key-file", required=True, help="file holding the bridge's private key in hex")
     parser.add_argument("--iter-public-key", required=True, help="hex public key whose request records are served")
     parser.add_argument("--provider-url", required=True, help="full URL of the chat completions endpoint")
-    parser.add_argument("--provider-key-file", help="file holding the provider API key; omit for a provider that needs none")
+    parser.add_argument("--provider-key-file",
+                        help="file holding the provider API key; the bridge waits until it exists. Omit for a provider that needs none")
     parser.add_argument("--start-height", type=int, default=0,
                         help="block height below which request records are never served (default 0: serve all)")
     parser.add_argument("--send-attempt-headers", action="store_true",

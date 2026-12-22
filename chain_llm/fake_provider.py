@@ -6,9 +6,10 @@ request gets the n-th entry of the file's array, and the last entry repeats.
 Each request is appended to the log file and flushed to disk before the answer
 is sent, so the log is an independent record of what reached the provider.
 
-Usage: python -m chain_llm.fake_provider --port 8089 --log FILE [--responses FILE]
+Usage: python -m chain_llm.fake_provider [--bind ADDRESS] --port 8089 --log FILE [--responses FILE]
 
-Each log line is a JSON object: time, path, session, attempt and
+Each log line is a JSON object: time, path, has_authorization (whether an
+Authorization header was sent; its value is never logged), session, attempt and
 request_deploy_id (from the X-Session, X-Attempt and X-Request-Deploy-Id
 headers, null if absent), body (base64 of the request body), status (HTTP
 status) and response_body (base64 of the exact reply selected before sending).
@@ -42,7 +43,8 @@ class Handler(BaseHTTPRequestHandler):
         answer = self.responses[min(Handler.served, len(self.responses) - 1)]
         Handler.served += 1
         self.log_file.write(json.dumps({
-            "time": time.time(), "path": self.path, "session": self.headers.get("X-Session"),
+            "time": time.time(), "path": self.path, "has_authorization": "Authorization" in self.headers,
+            "session": self.headers.get("X-Session"),
             "attempt": self.headers.get("X-Attempt"), "request_deploy_id": self.headers.get("X-Request-Deploy-Id"),
             "body": base64.b64encode(body).decode(), "status": self.status,
             "response_body": base64.b64encode(answer).decode()}) + "\n")
@@ -60,6 +62,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--bind", default="127.0.0.1", help="address to listen on")
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--log", required=True)
     parser.add_argument("--responses", help="JSON file holding an array of chat completion objects")
@@ -68,7 +71,7 @@ def main():
         with open(arguments.responses) as file:
             Handler.responses = [json.dumps(completion).encode() for completion in json.load(file)]
     Handler.log_file = open(arguments.log, "a")
-    HTTPServer(("127.0.0.1", arguments.port), Handler).serve_forever()
+    HTTPServer((arguments.bind, arguments.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

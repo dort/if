@@ -114,14 +114,24 @@ The change to iter replaces the body of `chat_completion` in `iter/utils.py` wit
 
 The owner places the key personally. It must exist only where the bridge beside the LLM node can read it.
 
-Design for milestone 6: the bridge runs as a container on the shard's network next to `validator2`, with a memory-backed directory (`tmpfs`) mounted at `/run/provider-key`. The owner writes the key into that directory from their own terminal. The bridge reads it from there at start.
+How it is built: the bridge runs as the container `rnode.bridge` on the shard's network next to `validator2`. A memory-backed directory (`tmpfs`) is mounted at `/run/provider-key`, readable only by the container's unprivileged user. The bridge waits at start until a key is written there.
 
-- The key is in the bridge container's memory only. It is not in a file on the host, not in an environment variable (those are shown by `docker inspect`), not in the compose file, not in this repository and not in any deploy.
-- It is lost when the container is removed, and the owner enters it again.
-- No other container mounts that directory. Claude and Codex do not read it and have no step that needs it.
-- The key should be created at OpenRouter with a credit limit, for this project only.
+Steps for the owner, each in the owner's own terminal:
 
-The bridge container and the exact command for entering the key are not built yet. They come before milestone 6.
+1. At OpenRouter, create a key for this project only and give it a credit limit.
+2. `shard/up.sh` (if the shard is not running), then `shard/up.sh bridge`.
+3. `shard/enter-provider-key.sh`, then paste the key and press Enter. The key is not shown.
+4. `docker logs rnode.bridge` shows `provider key read`.
+
+Where the key is and is not:
+
+- It is in the bridge container's memory: the file in the `tmpfs` directory and the bridge process.
+- It is not in a file on the host, not in an environment variable (those are shown by `docker inspect`), not in the compose file, not in the shell history, not in this repository and not in any deploy.
+- It is sent only to the provider URL, in the `Authorization` header, over HTTPS.
+- It is lost when the container stops or restarts. Step 3 is repeated after that.
+- No other container mounts the directory. The container's file system is read-only, it runs without Linux capabilities, and it publishes no port.
+
+What this does not protect against: any account on this machine that can run `docker` commands, and the machine's administrator, can read the file with `docker exec` or read the process's memory. Claude and Codex run under the owner's account, so they have that ability; neither has a step that uses it, and the key is not needed for any test, because all tests use the fake provider.
 
 ## Open questions
 

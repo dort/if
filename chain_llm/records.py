@@ -45,9 +45,10 @@ _UNLIMITED_MESSAGE_SIZE = (("grpc.max_send_message_length", -1), ("grpc.max_rece
 _SCAN_CHUNK_BLOCKS = 50
 
 
-def connect(grpc_port):
-    """Connects to a node or deploy queue published on the loopback address."""
-    return F1r3flyClient("127.0.0.1", grpc_port, grpc_options=_UNLIMITED_MESSAGE_SIZE)
+def connect(grpc_address):
+    """Connects to the gRPC API of a node or deploy queue. `grpc_address` is "host:port"."""
+    host, port = grpc_address.rsplit(":", 1)
+    return F1r3flyClient(host, int(port), grpc_options=_UNLIMITED_MESSAGE_SIZE)
 
 
 def request_record(session, attempt, body):

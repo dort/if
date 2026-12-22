@@ -2,6 +2,23 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-22: bridge container built
+
+- `chain_llm/Dockerfile`: image `if-bridge`, Python 3.13 base pinned by digest, unprivileged user, holds only `chain_llm/` and `pyf1r3fly`.
+- `shard/local.yml`: service `bridge` (container `rnode.bridge`): read-only file system, no capabilities, no published port, state in the named volume `bridge-state`, provider key in a `tmpfs` directory. Service `fake-provider` for tests.
+- `shard/up.sh bridge`: builds the image and starts the bridge. The first time on a chain it writes `BRIDGE_START_HEIGHT` (the last finalized block) to upstream's `.env`; `up.sh reset` removes it.
+- `shard/enter-provider-key.sh`: reads the key from the keyboard without echo and writes it into the container's `tmpfs` directory.
+
+Changed interfaces: node addresses are now `host:port` strings. The bridge takes `--node-grpc-address` (was `--node-grpc-port`), iter reads `CHAIN_NODE_GRPC_ADDRESS` (was `CHAIN_NODE_GRPC_PORT`), and `records.connect` takes the address. The fake provider takes `--bind` and logs `has_authorization` (true or false, never the header's value). `shard/requirements.txt` now names a source archive of the same `pyf1r3fly` commit, which installs without git.
+
+Checked by hand, not by a committed test: with the bridge container pointed at the `fake-provider` container and a dummy key entered through the script, one request went from the host through validator1 and came back answered in 46 seconds; the fake provider logged the exact body and `has_authorization: true`; the key file had mode 600 and the container's user as owner; the container's file system refused a write; `docker inspect` showed no key in the environment; after `docker restart` the key directory was empty and the bridge waited again. The image also reached `https://openrouter.ai/api/v1/models` (status 200), and an unauthenticated POST to the chat completions URL returned 401 as a normal HTTP answer.
+
+After that check I removed the test containers, their two volumes and the `BRIDGE_START_HEIGHT` line, so the first real start sets it. `shard/check.py`, `tests/live_bridge_check.py` and `tests/live_iter_check.py` all pass after the address change.
+
+A warning for anyone running the host checks: stop `rnode.bridge` first. It signs with the same development key as the checks' own bridge and would answer their requests.
+
+Not done: Compose's `secrets:` could not be used for the signing key, because Compose refuses environment-sourced secrets in a read-only container; the development signing key is mounted as a read-only file instead. For the live run iter still runs on the host and reaches validator1 through `127.0.0.1:40411`.
+
 ## 2026-12-22: milestone 4 (iter on the shard) built
 
 `iter/utils.py` no longer contains a provider client. `chat_completion` now stores a request record through validator1, waits for the bridge's finalized response record, and parses its body. `BASE_URL`, `AI_API_KEY` and the streaming code are removed from iter; there is no switch back to a direct call. `tests/live_iter_check.py` runs iter against the shard, the bridge and the fake provider. All 15 checks pass, and `tests/live_bridge_check.py` still passes.

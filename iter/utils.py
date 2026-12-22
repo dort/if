@@ -14,7 +14,7 @@ from pathlib import Path
 # (refusal, empty message, content filter, or API error), the same request
 # is retried once with LLM_BACKUP_MODEL (if set).
 # --------------------------------------------------------------------
-CHAIN_NODE_GRPC_PORT = int(os.getenv("CHAIN_NODE_GRPC_PORT", "40411"))  # Iter's own node (validator1's deploy queue)
+CHAIN_NODE_GRPC_ADDRESS = os.getenv("CHAIN_NODE_GRPC_ADDRESS", "127.0.0.1:40411")  # Iter's own node (validator1's deploy queue)
 CHAIN_SIGNING_KEY_FILE = os.getenv("CHAIN_SIGNING_KEY_FILE", "")  # file holding Iter's private key in hex
 CHAIN_BRIDGE_PUBLIC_KEY = os.getenv("CHAIN_BRIDGE_PUBLIC_KEY", "")  # only response records signed by this key are accepted
 CHAIN_PENDING_FILE = "chain_pending.json"  # the attempt whose response has not been read yet
@@ -37,7 +37,7 @@ def create_client(session_id):
     from f1r3fly.crypto import PrivateKey
     return {
         "records": records,
-        "node": records.connect(CHAIN_NODE_GRPC_PORT),
+        "node": records.connect(CHAIN_NODE_GRPC_ADDRESS),
         "key": PrivateKey.from_hex(Path(CHAIN_SIGNING_KEY_FILE).read_text().strip()),
         "session": session_id,
         "next_attempt": 1,

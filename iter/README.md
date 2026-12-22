@@ -44,7 +44,7 @@ Commonly used settings:
 | `LLM_BACKUP_MODEL` | (none) | Used if the primary model refuses a request or encounters an API error |
 | `LLM_PROVIDER` | `auto` | Optional OpenRouter provider or endpoint slug for the primary model |
 | `LLM_BACKUP_PROVIDER` | `auto` | Independent OpenRouter provider or endpoint slug for the backup model |
-| `CHAIN_NODE_GRPC_PORT` | `40411` | gRPC port of Iter's own node (validator1's deploy queue) |
+| `CHAIN_NODE_GRPC_ADDRESS` | `127.0.0.1:40411` | Host and port of the gRPC API of Iter's own node (validator1's deploy queue) |
 | `CHAIN_SIGNING_KEY_FILE` | (none) | File holding the private key that signs Iter's request records |
 | `CHAIN_BRIDGE_PUBLIC_KEY` | (none) | Only response records signed by this key are accepted |
 | `LLM_TIMEOUT` | `500` | Seconds to wait for the request record to be finalized, and again for the response record |

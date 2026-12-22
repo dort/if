@@ -9,8 +9,10 @@
 #
 # Usage:
 #   shard/up.sh          start the shard and wait until every service is ready
-#   shard/up.sh down     stop the shard and keep its chain data
-#   shard/up.sh reset    stop the shard and delete its chain data
+#   shard/up.sh bridge   build and start the bridge beside validator2 (the shard must be up);
+#                        then enter the provider key with shard/enter-provider-key.sh
+#   shard/up.sh down     stop the shard and the bridge, and keep the chain data and bridge state
+#   shard/up.sh reset    stop everything and delete the chain data and bridge state
 
 set -e
 
@@ -36,8 +38,30 @@ cp -n .env.example .env
 compose="docker compose -f shard.yml -f ../../local.yml"
 
 case "$1" in
-    down)  $compose down;    exit 0 ;;
-    reset) $compose down -v; exit 0 ;;
+    down)
+        $compose down
+        exit 0 ;;
+    reset)
+        $compose down -v
+        sed -i '/^BRIDGE_START_HEIGHT=/d' .env
+        exit 0 ;;
+    bridge)
+        # The bridge never serves request records below BRIDGE_START_HEIGHT. It is
+        # set once per chain, to the last finalized block when the bridge is first
+        # started, so that requests left on chain by earlier experiments are not
+        # sent to the provider. Later starts keep the value.
+        if ! grep -q '^BRIDGE_START_HEIGHT=' .env; then
+            height=$(curl -fsS http://127.0.0.1:40453/api/last-finalized-block |
+                     sed -n 's/.*"blockNumber":\([0-9]*\).*/\1/p')
+            [ -n "$height" ] || { echo "Could not read the last finalized block from the observer." >&2; exit 1; }
+            printf '\nBRIDGE_START_HEIGHT=%s\n' "$height" >> .env
+        fi
+        sed -n 's/^VALIDATOR4_PRIVATE_KEY=//p' .env > bridge_signing.key
+        chmod 644 bridge_signing.key
+        docker build -q -f ../../../chain_llm/Dockerfile -t if-bridge ../../.. 2>/dev/null
+        $compose up -d bridge
+        echo "The bridge is waiting for the provider key. Run shard/enter-provider-key.sh in your own terminal."
+        exit 0 ;;
 esac
 
 # Named services only: this leaves out upstream's Prometheus and Grafana.

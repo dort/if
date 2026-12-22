@@ -34,7 +34,7 @@ from f1r3fly.crypto import PrivateKey  # noqa: E402
 from chain_llm import audit, records  # noqa: E402
 
 UPSTREAM = ROOT / "shard" / "upstream" / "docker"
-ITER_NODE_PORT, BRIDGE_NODE_PORT, OBSERVER_PORT, PROVIDER_PORT = 40411, 40421, 40451, 8089
+ITER_NODE, BRIDGE_NODE, OBSERVER, PROVIDER_PORT = "127.0.0.1:40411", "127.0.0.1:40421", "127.0.0.1:40451", 8089
 ITER_WAIT_SECONDS = 90  # iter's LLM_TIMEOUT: how long it waits for each finalization before reporting a failure
 MARKER = "chain-check-7391"
 
@@ -90,7 +90,7 @@ def wait_until(description, condition, timeout_seconds):
 def start_bridge():
     return subprocess.Popen(
         [sys.executable, "-m", "chain_llm.bridge", "--state-dir", str(work / "state"),
-         "--node-grpc-port", str(BRIDGE_NODE_PORT), "--signing-key-file", str(work / "bridge.key"),
+         "--node-grpc-address", BRIDGE_NODE, "--signing-key-file", str(work / "bridge.key"),
          "--iter-public-key", iter_public_key,
          # Requests left unanswered on chain by earlier runs are not served.
          "--start-height", str(start_height),
@@ -108,14 +108,14 @@ def session_records(start_height):
     return requests, responses
 
 
-observer = records.connect(OBSERVER_PORT)
+observer = records.connect(OBSERVER)
 start_height = observer.show_blocks(1)[0].blockNumber
 provider = subprocess.Popen([sys.executable, "-m", "chain_llm.fake_provider", "--port", str(PROVIDER_PORT),
                              "--log", str(provider_log), "--responses", str(work / "responses.json")], cwd=ROOT)
 bridge = start_bridge()
 # iter gets no provider address and no provider key: only its node, its signing key and the bridge's public key.
 iter_env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(ROOT), "INIT_WAIT": "0",
-            "LLM_TIMEOUT": str(ITER_WAIT_SECONDS), "CHAIN_NODE_GRPC_PORT": str(ITER_NODE_PORT),
+            "LLM_TIMEOUT": str(ITER_WAIT_SECONDS), "CHAIN_NODE_GRPC_ADDRESS": ITER_NODE,
             "CHAIN_SIGNING_KEY_FILE": str(work / "iter.key"), "CHAIN_BRIDGE_PUBLIC_KEY": bridge_public_key}
 iter_process = subprocess.Popen([sys.executable, "iter.py"], cwd=work / "iter", env=iter_env,
                                 stdin=subprocess.PIPE, stdout=open(iter_log, "w"), stderr=subprocess.STDOUT)

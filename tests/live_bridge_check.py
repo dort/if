@@ -30,7 +30,7 @@ from f1r3fly.crypto import PrivateKey  # noqa: E402
 from chain_llm import fake_provider, records  # noqa: E402
 
 UPSTREAM = ROOT / "shard" / "upstream" / "docker"
-ITER_NODE_PORT, BRIDGE_NODE_PORT, OBSERVER_PORT, PROVIDER_PORT = 40411, 40421, 40451, 8089
+ITER_NODE, BRIDGE_NODE, OBSERVER, PROVIDER_PORT = "127.0.0.1:40411", "127.0.0.1:40421", "127.0.0.1:40451", 8089
 TIMEOUT_SECONDS = 300
 
 env = dict(re.findall(r"^(\w+)=(\S+)$", (UPSTREAM / ".env").read_text(), re.MULTILINE))
@@ -48,7 +48,7 @@ provider_log = work / "provider.jsonl"
 def start_bridge():
     return subprocess.Popen(
         [sys.executable, "-m", "chain_llm.bridge", "--state-dir", str(work / "state"),
-         "--node-grpc-port", str(BRIDGE_NODE_PORT), "--signing-key-file", str(work / "bridge.key"),
+         "--node-grpc-address", BRIDGE_NODE, "--signing-key-file", str(work / "bridge.key"),
          "--iter-public-key", iter_key.get_public_key().to_hex(),
          # Requests left unanswered on chain by earlier runs are not served.
          "--start-height", str(start_height),
@@ -74,7 +74,7 @@ def check(description, condition):
         failures.append(description)
 
 
-start_height = records.connect(OBSERVER_PORT).show_blocks(1)[0].blockNumber
+start_height = records.connect(OBSERVER).show_blocks(1)[0].blockNumber
 provider = subprocess.Popen([sys.executable, "-m", "chain_llm.fake_provider", "--port", str(PROVIDER_PORT),
                              "--log", str(provider_log)], cwd=ROOT)
 bridge = start_bridge()
@@ -83,7 +83,7 @@ try:
     # Quotes, backslashes, a newline and non-ASCII text: the characters a Rholang string would need escaped.
     body = json.dumps({"model": "fake", "messages": [{"role": "user", "content": 'say "hi" \\ \n ünïcödé 模型'}]},
                       ensure_ascii=False).encode()
-    iter_node, observer = records.connect(ITER_NODE_PORT), records.connect(OBSERVER_PORT)
+    iter_node, observer = records.connect(ITER_NODE), records.connect(OBSERVER)
 
     def call(attempt, request_body):
         started = time.monotonic()
