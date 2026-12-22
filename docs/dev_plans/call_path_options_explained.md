@@ -37,7 +37,7 @@ The cost is that structured data travels as text inside a string, and the proxy 
 2. A separate bridge program beside validator2 watches the chain for new requests and calls OpenRouter itself.
 3. The bridge signs a second deploy, storing the response, and submits it to validator2.
 
-No node makes the model call, so block building never waits on the model. The cost is two deploys and two finalization waits per iter step. The response is vouched for by the bridge's signing key, not by a validator executing a call.
+No node makes the model call, so block building never waits on the model. The cost is two deploys and two finalization waits per provider call. One iter step can make more than one provider call, because iter retries when the model returns no tool call. The response is vouched for by the bridge's signing key, not by a validator executing a call.
 
 ## Option C: new system process in a forked node
 
@@ -73,6 +73,8 @@ Option C does not fix a block-delay problem, because in both A and C the model c
 
 In every option only one party sees the model's real answer, and the chain records what that party reported.
 
-## Recommendation
+## Recommendation (superseded)
+
+The owner chose option B on 2026-12-22; see the decision in `iter_llm_calls_on_shard.md`. The recommendation below is kept as a record of what was proposed before that decision.
 
 A then C. Option A is the cheapest way to learn whether the design in which a node makes the model call works at all, and most of what it builds carries over to C.

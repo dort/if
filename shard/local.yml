@@ -1,0 +1,30 @@
+# Applied on top of upstream's shard.yml by up.sh.
+#
+# Upstream publishes every node port on all host addresses. This file publishes
+# only the ports this project uses, and only on the loopback address:
+#   deploy-queue1 (validator1): gRPC 40411, HTTP 40413   iter submits requests
+#   deploy-queue2 (validator2): gRPC 40421, HTTP 40423   the bridge submits responses
+#   readonly (observer):        gRPC 40451, HTTP 40453   audit reads
+services:
+  boot:
+    ports: !reset []
+  validator1:
+    ports: !reset []
+  validator2:
+    ports: !reset []
+  validator3:
+    ports: !reset []
+  deploy-queue3:
+    ports: !reset []
+  deploy-queue1:
+    ports: !override
+      - "127.0.0.1:40411:40401"
+      - "127.0.0.1:40413:40403"
+  deploy-queue2:
+    ports: !override
+      - "127.0.0.1:40421:40401"
+      - "127.0.0.1:40423:40403"
+  readonly:
+    ports: !override
+      - "127.0.0.1:40451:40401"
+      - "127.0.0.1:40453:40403"

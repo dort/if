@@ -1,0 +1,2 @@
+# pyf1r3fly is not published on PyPI. It is licensed GPL-3.0.
+pyf1r3fly @ git+https://github.com/F1R3FLY-io/pyf1r3fly.git@ec78bbbd762b91cb492f76f34cf23017d6ffec34

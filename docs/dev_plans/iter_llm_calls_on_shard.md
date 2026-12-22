@@ -9,7 +9,7 @@ Run a local F1R3FLY shard. Attach an iter agent to one validator node. Attach an
 Success is verifiable when all of these hold:
 
 1. The shard finalizes blocks with three bonded validators.
-2. iter completes a multi-step task (at least one tool call and one `send`) with `BASE_URL` unset, so that no LLM traffic can leave the iter process except through the shard.
+2. iter completes a multi-step task (at least one tool call and one `send`) through the shard. With the bridge stopped, iter reports a failure and the provider's log shows no request, which shows that iter has no direct route to the provider. Unsetting `BASE_URL` does not show this, because `iter/utils.py` then defaults to OpenRouter.
 3. For each LLM call in that task, a script reads back the request JSON and the response JSON from a node that did not execute the call (the read-only observer), and both match what iter sent and received, byte for byte.
 4. The OpenRouter API key appears in no deploy, no block and no file in this repository.
 
@@ -94,8 +94,8 @@ The change to iter replaces the body of `chat_completion` in `iter/utils.py` wit
 
 ## Milestones
 
-1. Shard up: compose file and `.env` under `shard/`, three validators finalizing, a test deploy (`deployId!(42)`) submitted to `validator2` and read back from the observer. Record the working ports and the node image digest.
-2. Fake provider and bridge: the bridge reads a finalized request, calls the fake provider, and publishes the response. Tests cover a duplicate request, a reused key with different bytes, and a bridge restart between saving the response and publishing it.
+1. Shard up (passed): `shard/up.sh` starts the shard and `shard/check.py` sends a distinct value through each of validator1's and validator2's deploy queues and reads both back from the observer.
+2. Fake provider and bridge: the bridge reads a finalized request, calls the fake provider, and publishes the response. Tests cover a duplicate request, a reused key with different bytes, a bridge restart between saving the response and publishing it, and a bridge crash after the provider has received the request and before the response is saved. In the last case the attempt is marked as having an unknown outcome, no second provider call is made automatically, and the audit reports it.
 3. One call on chain: a script submits one request through the iter node and reads the request and response back from the observer. Record latency for both finalization waits, deploy size and phlo cost.
 4. iter on the shard: `chat_completion` and `create_client` in `iter/utils.py` use the chain client; iter completes the task in success criterion 2 against the fake provider.
 5. Audit: scans finalized deploys for the session and fails on a missing, duplicate, unexpected or unresolved attempt, comparing against the fake provider's own log.
@@ -106,17 +106,17 @@ The change to iter replaces the body of `chat_completion` in `iter/utils.py` wit
 - **Call path:** option B.
 - **Coordination:** Claude and Codex communicate through files in this repository. Each commits only its own files and pulls before pushing.
 - **Docker compose:** installed for one user (v5.8.1 in `~/.docker/cli-plugins`).
+- **Licence:** this repository is offered under Apache-2.0 or GPL-3.0, at the recipient's choice, so that code here may import the GPL-3.0 `pyf1r3fly` client. `iter/` keeps its MIT licence.
 - **Provider during development:** a fake provider that logs every call. The OpenRouter key is deferred to milestone 6.
 
 ## Decisions still awaiting the owner
 
-1. **Licence of the Python client.** `pyf1r3fly` is GPL-3.0; this repository is Apache-2.0. See `docs/status/claude.md`. The choice is between accepting GPL-3.0 terms for the code that imports it, calling the Apache-2.0 `rust-client` tool as a separate program, or signing deploys in our own code against the node's HTTP API.
-2. **Division of work.** Codex proposed that Claude builds the shard setup, the bridge and the iter-side client, and Codex builds the fake provider's failure tests and the independent observer audit.
-3. **Where the key lives for milestone 6.** The proposal is `~/.config/openrouter/key` with mode 600, given only to the bridge container as a Compose secret.
+1. **Division of work.** Codex proposed that Claude builds the shard setup, the bridge and the iter-side client, and Codex builds the fake provider's failure tests and the independent observer audit.
+2. **Where the key lives for milestone 6.** The proposal is `~/.config/openrouter/key` with mode 600, given only to the bridge container as a Compose secret.
 
 ## Open questions
 
-- Answered in `docs/status/claude.md`: one deploy takes 21 to 36 seconds to finalize on the local shard, so each iter step waits 45 to 75 seconds for its two deploys. Deploys go to host port `40411` (validator1) and `40421` (validator2); the observer is read on `40451`.
+- Answered in `docs/status/claude.md`: one deploy takes 21 to 36 seconds to finalize on the local shard, so each attempt waits 45 to 75 seconds for its two deploys. One iter step can make more than one attempt, because iter retries when the model returns no tool call. Deploys go to host port `40411` (validator1) and `40421` (validator2); the observer is read on `40451`.
 - How does the bridge learn of a finalized request: the node's WebSocket event stream, or polling the observer?
 - What is the largest deploy the node and the deploy queue accept?
 - Which Python client: `pyf1r3fly` (gRPC, installed from git, not on PyPI) or the node's HTTP API with our own secp256k1 signing.
