@@ -14,9 +14,11 @@ State kept on disk under --state-dir, so that a restart never repeats a call:
     calls/<session>.<attempt>.json   one file per provider call, created before the call
     replies/<request deploy ID>      the signed response deploy, saved before it is sent
     next_height                      where reading the chain resumes
+    lock                             held by the running bridge; a second bridge on the same directory exits
 """
 import argparse
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -84,6 +86,14 @@ class Bridge:
         self.state = Path(arguments.state_dir)
         (self.state / "calls").mkdir(parents=True, exist_ok=True)
         (self.state / "replies").mkdir(exist_ok=True)
+        # One bridge per state directory. A second one would mark the first one's
+        # calls in progress as "unknown" and publish a conflicting response. The
+        # lock is held until this process exits.
+        self.lock = open(self.state / "lock", "w")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"another bridge is already using the state directory {self.state}")
         self.key = PrivateKey.from_hex(Path(arguments.signing_key_file).read_text().strip())
         self.public_key = self.key.get_public_key().to_hex()
         self.iter_public_key = arguments.iter_public_key

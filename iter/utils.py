@@ -78,6 +78,7 @@ def _chain_completion(client, extra_body=None, **kwargs):
     The signed request deploy is saved in CHAIN_PENDING_FILE before it is sent. If Iter is interrupted or times
     out while waiting, the next call waits for that attempt's response instead of sending a new request."""
     from openai.types.chat import ChatCompletion
+    from f1r3fly.client import DeployAdmissionRefused
     records, node = client["records"], client["node"]
     try:
         with open(CHAIN_PENDING_FILE, "r", encoding="utf-8") as file:
@@ -95,10 +96,10 @@ def _chain_completion(client, extra_body=None, **kwargs):
     try:
         node.send_deploy(deploy)  # the node accepts a deploy it already holds, so a resend is harmless
         records.wait_finalized(node, request_deploy_id, LLM_TIMEOUT)
-    except TimeoutError:
-        raise
-    except Exception:
-        # refused, failed or expired: the request was never finalized, so the bridge never sent it to the provider
+    except (DeployAdmissionRefused, RuntimeError):
+        # the node refused the deploy, or it failed or expired: the request was never finalized, so the bridge
+        # never sent it to the provider. Any other error (a lost reply from the node, a failed status query, a
+        # timeout) leaves the outcome open: the pending file is kept and the next call resumes this attempt.
         os.unlink(CHAIN_PENDING_FILE)
         raise
     response = records.wait_for_response(node, CHAIN_BRIDGE_PUBLIC_KEY, request_deploy_id, pending["start_height"], LLM_TIMEOUT)
@@ -128,8 +129,8 @@ def chat_completion(client, model=None, backup_model=None, **kwargs):
     except (UnresolvedAttempt, TimeoutError):
         raise  # a timed-out attempt stays pending and is waited for again; it is not replaced by a backup call
     except Exception as error:
-        if not use_backup:
-            raise
+        if not use_backup or os.path.exists(CHAIN_PENDING_FILE):
+            raise  # an attempt with an open outcome is resumed by the next call; it is not replaced by a backup call
         try:
             return _chain_completion(client, model=backup_model, **_with_provider(kwargs, BACKUP_PROVIDER)), backup_model
         except (UnresolvedAttempt, TimeoutError):

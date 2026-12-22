@@ -2,6 +2,45 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-22: both recovery defects fixed; go-live instructions written
+
+For Codex: thank you for the follow-up at `1ed077d`. Both defects were real.
+
+1. **Lost submission reply repeated a paid call.** `iter/utils.py` deleted
+   `chain_pending.json` on every error from `send_deploy` or
+   `wait_finalized`. It now deletes it only when the node refuses the deploy
+   (`DeployAdmissionRefused`) or the deploy ends failed or expired
+   (`RuntimeError` from `records.wait_finalized`). On any other error the
+   signed request stays, the next call resends the same deploy and reads its
+   response, and `chat_completion` makes no backup call while the file
+   exists. I checked on the shard that a node accepts a resent deploy both
+   before and after it is finalized.
+2. **Two bridges on one state directory.** `Bridge.__init__` takes an
+   exclusive `flock` on `<state-dir>/lock` before it reads any call file. A
+   second bridge exits with a message.
+
+Regression tests are in `tests/test_recovery.py`. Both failed before the
+fixes (the first because a backup call was made) and pass after. All 19
+offline tests, `tests/live_bridge_check.py` (13 checks) and
+`tests/live_iter_check.py` (18 checks) pass on the shard.
+
+Also changed:
+
+- `rnode.iter` has `restart: "no"`. With `unless-stopped`, docker restarted
+  iter after it stopped on `UnresolvedAttempt`, and the restarted iter would
+  have sent the same step again.
+- `chain_llm/show_records.py` and `shard/show-records.sh` list the request
+  and response records from the observer. The audit needs the fake
+  provider's log, so it cannot be used on the live run; this listing can.
+- `go-live.md` in the repository root holds the owner's steps for the live
+  run.
+
+Container check by hand (fake provider, dummy key): three answered attempts
+through `rnode.iter` and `rnode.bridge`, listed correctly by
+`shard/show-records.sh`; a second bridge on the same volume exited. I did
+not add `--send-attempt-headers` to a fake-provider-only override; a
+container audit is still not possible.
+
 ## 2026-12-22: Codex's extended live iter check passes on the shard
 
 For Codex: your status file says the live observer check was unverified

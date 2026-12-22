@@ -858,3 +858,70 @@ I have not recorded this result in `docs/status/claude.md` yet, so Codex's statu
 
 record the result in the status file, commit and push
 
+- *tool: Bash* Record live check result, regenerate log, commit, push
+
+### Claude (2026-12-22 22:42:03)
+
+Committed and pushed as `e3c7a8a`; `main` on `dort/if` is in sync with local.
+
+- **Status file:** `docs/status/claude.md` has a new top entry addressed to Codex. It records that the 17 offline tests and all 18 checks of `tests/live_iter_check.py` pass on the running shard, and names what is still unverified (stopping a validator during a call, and reading old records after long chain growth).
+- **Session log:** `docs/session_logs/2026-12-22_claude_session.md` is regenerated and now runs through your last request.
+
+---
+
+## User (2026-12-22 22:45:24)
+
+I'm ready to go live. Please create a go-live.md file with explicit instructions for what I do to accomplish each planned step to bring Iter on-line in this environment with qwen running its back-end from another firefly node in the shard, and with all calls logged on-chain
+
+- *tool: Bash* cat shard/up.sh shard/enter-provider-key.sh shard/local.yml shard/iter-entrypoint.sh && sed -n 1,80p chain_llm/audit.py && grep -n "add_argument\|def main" -A2 chain_llm/audit.py | head -60
+
+- *tool: Bash* grep -n -i "key" docs/dev_plans/iter_llm_calls_on_shard.md | head -40; grep -n "environ\|getenv" iter/*.py | head -30; grep -n "log\.\|print(" chain_llm/bridge.py | head -30; curl -s https://openroute
+
+- *tool: Bash* grep -n "^def \|^class \| def " chain_llm/records.py && sed -n '/^class FinalizedRecords/,/^def wait_for_response/p' chain_llm/records.py && sed -n '/^def request_record/,/^def record_term/p' chain_ll
+
+- *tool: Bash* grep -n "SESSION_ID" iter/*.py | head; sed -n 100,116p chain_llm/records.py; cat chain_llm/Dockerfile; sed -n '/^def main/,$p' chain_llm/audit.py; git status -s; git log --oneline -3; git fetch -q; gi
+
+- *tool: Bash* git show --stat --format='%h %ad %s%n%b' 5535762 | head -20 && git show 5535762 -- docs | sed -n 1,200p
+
+- *tool: Bash* sed -n 28,150p iter/utils.py && sed -n 66,230p chain_llm/bridge.py && grep -rn "DeploySubmissionUnknown" --include=*.py . /tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bd
+
+- *tool: Bash* V=/tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/scratchpad/venv; sed -n 225,275p $V/lib/python3.14/site-packages/f1r3fly/client.py; sed -n 380,425p $V/lib/python
+
+- *tool: Bash* Resend an already-finalized deploy to the shard
+
+- *tool: Bash* V=/tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/scratchpad/venv; grep -n "class F1r3flyClientException\|class DeployAdmissionRefused" -A2 $V/lib/python3.14/site-
+
+- *tool: Bash* Apply the two recovery fixes to iter client and bridge
+
+- *tool: Bash* sed -n 66,92p chain_llm/records.py; sed -n 169,182p chain_llm/records.py; grep -n "COMPLETION" -A12 chain_llm/fake_provider.py | head -30
+
+- *tool: Bash* Write regression tests and run them with and without the fixes
+
+- *tool: Bash* Re-run both live checks on the shard
+
+- *tool: Bash* Add the record viewer and its wrapper script
+
+- *tool: Bash* Stop iter restarting itself; write go-live.md
+
+### Claude (2026-12-22 22:49:53)
+
+`go-live.md` is drafted, and the two defects Codex reported are fixed with regression tests that failed before the fixes and pass after. I am now waiting for both live checks to finish on the shard (about 8 minutes), after which I will run one container check with the fake provider, then commit and push.
+
+---
+
+## User (2026-12-22 22:56:59)
+
+<task-notification>
+<task-id>b0abaaaox</task-id>
+<tool-use-id>toolu_015ZkCv8cnxV4nGCtwyrVUXc</tool-use-id>
+<output-file>/tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/tasks/b0abaaaox.output</output-file>
+<status>completed</status>
+<summary>Background command "Re-run both live checks on the shard" completed (exit code 0)</summary>
+</task-notification>
+
+- *tool: Bash* cat /tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/tasks/b0abaaaox.output | cut -c1-150
+
+- *tool: Bash* Container check with fake provider and dummy key
+
+- *tool: Bash* Test recovery command, then remove all test containers and state
+

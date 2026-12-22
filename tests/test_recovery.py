@@ -1,0 +1,96 @@
+"""Offline regression tests for two recovery defects Codex reproduced on 2026-12-22.
+
+They use the in-memory observer from test_audit.py. No shard and no provider is needed.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from f1r3fly.client import DeploySubmissionUnknown
+from f1r3fly.crypto import PrivateKey
+
+from chain_llm import bridge, fake_provider, records
+from tests.test_audit import Observer
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "iter"))
+import utils  # noqa: E402  (iter/utils.py)
+
+
+class LostSubmissionReplyTests(unittest.TestCase):
+    """The node accepts Iter's request, the bridge answers it, and the node's
+    reply to Iter's submission is lost."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(work.name)  # chain_pending.json is written to the working directory
+        self.observer = Observer()
+        self.observer.add(1, "00", "nobody", {"kind": "other"})
+        self.provider_calls = 0
+        self.lose_reply = True
+        node = Mock(wraps=self.observer)
+        node.resolve_deploy_phlo = Mock(return_value=(1, 100000))
+        node.send_deploy = Mock(side_effect=self.accept)
+        self.node = node
+        self.client = {"records": records, "node": node, "key": PrivateKey.generate(),
+                       "session": "test-session", "next_attempt": 1}
+        self.enterContext(patch.object(utils, "CHAIN_BRIDGE_PUBLIC_KEY", "bridge"))
+
+    def accept(self, deploy):
+        """Stands for the node and the bridge: a request that is new to the chain
+        is finalized and answered by one provider call."""
+        deploy_id = deploy.sig.hex()
+        if deploy_id not in self.observer.states:
+            request = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
+            self.observer.add(2, deploy_id, deploy.deployer.hex(), request)
+            self.provider_calls += 1
+            self.observer.add(3, "aa" + deploy_id, "bridge", records.response_record(
+                deploy_id, request["session"], request["attempt"], "answered", 200, fake_provider.COMPLETION))
+        if self.lose_reply:
+            self.lose_reply = False
+            raise DeploySubmissionUnknown(deploy_id, "connection reset")
+
+    def test_same_request_is_resumed_without_a_second_provider_call(self):
+        ask = dict(model="primary", backup_model="backup", messages=[{"role": "user", "content": "hello"}])
+        with self.assertRaises(DeploySubmissionUnknown):
+            utils.chat_completion(self.client, **ask)
+        self.assertTrue(os.path.exists(utils.CHAIN_PENDING_FILE))
+        response, model = utils.chat_completion(self.client, **ask)
+        self.assertEqual(model, "primary")
+        self.assertEqual(response.id, "fake-completion")
+        first, second = self.node.send_deploy.call_args_list
+        self.assertEqual(first.args[0].SerializeToString(), second.args[0].SerializeToString())
+        self.assertEqual(self.provider_calls, 1)
+        self.assertFalse(os.path.exists(utils.CHAIN_PENDING_FILE))
+
+
+class SharedStateDirectoryTests(unittest.TestCase):
+    def test_second_bridge_exits_without_touching_the_first_ones_calls(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        state = Path(work.name)
+        (state / "signing.key").write_text(PrivateKey.generate().to_hex())
+        options = SimpleNamespace(state_dir=state, signing_key_file=state / "signing.key", iter_public_key="iter",
+                                  provider_url="http://fake/chat/completions", provider_key_file=None,
+                                  send_attempt_headers=False, start_height=1, node_grpc_address="unused:40421")
+        with patch.object(records, "connect", return_value=Mock()):
+            first = bridge.Bridge(options)
+            call_file = state / "calls" / "test-session.1.json"
+            in_progress = json.dumps({"state": "sent", "request_sha256": "00", "request_deploy_id": "01"})
+            call_file.write_text(in_progress)
+            with self.assertRaises(SystemExit):
+                bridge.Bridge(options)
+            self.assertEqual(call_file.read_text(), in_progress)
+            first.lock.close()
+            bridge.Bridge(options)  # with the first one gone, a restart takes over and settles the call
+            self.assertEqual(json.loads(call_file.read_text())["state"], "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()

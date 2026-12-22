@@ -77,7 +77,10 @@ services:
     # provider except through request records on the shard.
     networks: [iter-only]
     depends_on: [deploy-queue1]
-    restart: unless-stopped
+    # Not restarted automatically. iter exits on purpose when an attempt's
+    # outcome is unknown, so that the same step is not sent to the provider a
+    # second time; a restart would send it. Start it again with: docker start rnode.iter
+    restart: "no"
     # iter's full-screen terminal interface. Use it with: docker attach rnode.iter
     # Leave it running with Ctrl-p Ctrl-q.
     stdin_open: true
