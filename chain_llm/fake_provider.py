@@ -10,7 +10,8 @@ Usage: python -m chain_llm.fake_provider --port 8089 --log FILE [--responses FIL
 
 Each log line is a JSON object: time, path, session, attempt and
 request_deploy_id (from the X-Session, X-Attempt and X-Request-Deploy-Id
-headers, null if absent), and body (base64 of the request body).
+headers, null if absent), body (base64 of the request body), status (HTTP
+status) and response_body (base64 of the exact reply selected before sending).
 """
 import argparse
 import base64
@@ -33,19 +34,21 @@ class Handler(BaseHTTPRequestHandler):
     # One request at a time (HTTPServer is single-threaded), so the counter needs no lock.
     log_file = None
     responses = [COMPLETION]
+    status = 200
     served = 0
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        answer = self.responses[min(Handler.served, len(self.responses) - 1)]
+        Handler.served += 1
         self.log_file.write(json.dumps({
             "time": time.time(), "path": self.path, "session": self.headers.get("X-Session"),
             "attempt": self.headers.get("X-Attempt"), "request_deploy_id": self.headers.get("X-Request-Deploy-Id"),
-            "body": base64.b64encode(body).decode()}) + "\n")
+            "body": base64.b64encode(body).decode(), "status": self.status,
+            "response_body": base64.b64encode(answer).decode()}) + "\n")
         self.log_file.flush()
         os.fsync(self.log_file.fileno())
-        answer = self.responses[min(Handler.served, len(self.responses) - 1)]
-        Handler.served += 1
-        self.send_response(200)
+        self.send_response(self.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(answer)))
         self.end_headers()

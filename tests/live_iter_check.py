@@ -10,7 +10,8 @@ iter/. Gives iter one task on its standard input and checks:
      on the answer it read from the chain;
   3. with the bridge stopped, iter reports a failure, the provider receives no
      request, and iter stores no second request record for the waiting attempt;
-  4. with the bridge started again, the waiting attempt is answered.
+  4. the audit detects the missing answer, then verifies all four attempts
+     after the bridge restarts and its last answer finalizes.
 
 Needs the shard from shard/up.sh. Usage: python tests/live_iter_check.py
 """
@@ -30,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 
 from f1r3fly.crypto import PrivateKey  # noqa: E402
 
-from chain_llm import records  # noqa: E402
+from chain_llm import audit, records  # noqa: E402
 
 UPSTREAM = ROOT / "shard" / "upstream" / "docker"
 ITER_NODE_PORT, BRIDGE_NODE_PORT, OBSERVER_PORT, PROVIDER_PORT = 40411, 40421, 40451, 8089
@@ -154,11 +155,28 @@ try:
     requests, responses = session_records(start_height)
     check("3. iter stored exactly one request record for the waiting attempt", len(requests) == 4 and len(responses) == 3)
 
+    # Keep Iter from submitting a fifth request while the fourth finalizes.
+    iter_process.terminate()
+    iter_process.wait(timeout=10)
+    session = calls[0]["session"]
+    try:
+        audit.audit_session(observer, session, iter_public_key, bridge_public_key, provider_log, start_height, 4)
+    except audit.AuditError as error:
+        check("3. audit detects the unanswered final attempt", "attempt 4: missing response" in str(error))
+    else:
+        check("3. audit detects the unanswered final attempt", False)
+
     bridge = start_bridge()
     wait_until("the waiting attempt is answered", lambda: len(provider_calls()) >= 4, 200)
     waiting = [deploy_id for deploy_id in requests if deploy_id not in responses]
     check("4. after the bridge restarts, the provider receives the waiting attempt",
           len(provider_calls()) >= 4 and len(waiting) == 1 and provider_calls()[3]["request_deploy_id"] == waiting[0])
+    check("4. final response visible on observer",
+          wait_until("four finalized responses", lambda: len(session_records(start_height)[1]) == 4, 200))
+    check("5. independent audit matches all four calls",
+          audit.main(["--session", session, "--provider-log", str(provider_log),
+                      "--iter-public-key", iter_public_key, "--bridge-public-key", bridge_public_key,
+                      "--start-height", str(start_height), "--expected-attempts", "4"]) == 0)
 finally:
     iter_process.kill()
     bridge.terminate()
