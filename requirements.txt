@@ -1,0 +1,4 @@
+# Everything needed to run the bridge, the checks and iter.
+-r shard/requirements.txt
+# openai: iter uses its ChatCompletion type to parse the provider's answer. No request is sent with it.
+openai

@@ -97,7 +97,7 @@ The change to iter replaces the body of `chat_completion` in `iter/utils.py` wit
 1. Shard up (passed): `shard/up.sh` starts the shard and `shard/check.py` sends a distinct value through each of validator1's and validator2's deploy queues and reads both back from the observer.
 2. Fake provider and bridge (built; Codex's failure tests pending): the bridge reads a finalized request, calls the fake provider, and publishes the response. Tests cover a duplicate request, a reused key with different bytes, a bridge restart between saving the response and publishing it, and a bridge crash after the provider has received the request and before the response is saved. In the last case the attempt is marked as having an unknown outcome, no second provider call is made automatically, and the audit reports it.
 3. One call on chain: a script submits one request through the iter node and reads the request and response back from the observer. Record latency for both finalization waits, deploy size and phlo cost.
-4. iter on the shard: `chat_completion` and `create_client` in `iter/utils.py` use the chain client; iter completes the task in success criterion 2 against the fake provider.
+4. iter on the shard (built; see `docs/status/claude.md`): `chat_completion` and `create_client` in `iter/utils.py` use the chain client; iter completes the task in success criterion 2 against the fake provider.
 5. Audit: scans finalized deploys for the session and fails on a missing, duplicate, unexpected or unresolved attempt, comparing against the fake provider's own log.
 6. Live run: the same task against OpenRouter qwen with the real key.
 

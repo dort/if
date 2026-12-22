@@ -165,6 +165,20 @@ class FinalizedRecords:
         return True
 
 
+def wait_for_response(client, bridge_public_key, request_deploy_id, start_height, timeout_seconds):
+    """Waits for the bridge's finalized response record to the given request and returns it.
+
+    `start_height` is a block height no higher than the block that holds the request."""
+    responses = FinalizedRecords(client, [bridge_public_key], start_height)
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        for _, _, record in responses.poll():
+            if record.get("kind") == "response" and record.get("request") == request_deploy_id:
+                return record
+        time.sleep(2)
+    raise TimeoutError(f"no finalized response to request {request_deploy_id[:16]} after {timeout_seconds}s")
+
+
 def call_provider_through_chain(client, key, bridge_public_key, session, attempt, body, timeout_seconds):
     """Stores a request record, waits for the bridge's response record to be
     finalized, and returns (request deploy ID, response record).
@@ -175,11 +189,4 @@ def call_provider_through_chain(client, key, bridge_public_key, session, attempt
     deploy = sign_record(client, key, request_record(session, attempt, body))
     request_deploy_id = client.send_deploy(deploy)
     wait_finalized(client, request_deploy_id, timeout_seconds)
-    responses = FinalizedRecords(client, [bridge_public_key], start_height)
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        for _, _, record in responses.poll():
-            if record.get("kind") == "response" and record.get("request") == request_deploy_id:
-                return request_deploy_id, record
-        time.sleep(2)
-    raise TimeoutError(f"no finalized response to request {request_deploy_id[:16]} after {timeout_seconds}s")
+    return request_deploy_id, wait_for_response(client, bridge_public_key, request_deploy_id, start_height, timeout_seconds)

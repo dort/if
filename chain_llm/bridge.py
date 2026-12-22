@@ -8,7 +8,7 @@ recorded it is finalized.
 Usage:
     python -m chain_llm.bridge --state-dir DIR --node-grpc-port 40421 \
         --signing-key-file FILE --iter-public-key HEX --provider-url URL \
-        [--provider-key-file FILE] [--send-attempt-headers]
+        [--provider-key-file FILE] [--start-height N] [--send-attempt-headers]
 
 State kept on disk under --state-dir, so that a restart never repeats a call:
     calls/<session>.<attempt>.json   one file per provider call, created before the call
@@ -91,9 +91,11 @@ class Bridge:
                 write_durably(path, json.dumps(call).encode())
 
         height_file = self.state / "next_height"
-        saved_height = int(height_file.read_text()) if height_file.exists() else 0
-        self.chain = records.FinalizedRecords(
-            self.client, [self.iter_public_key, self.public_key], max(0, saved_height - RESCAN_OVERLAP_BLOCKS))
+        if height_file.exists():
+            from_height = max(arguments.start_height, int(height_file.read_text()) - RESCAN_OVERLAP_BLOCKS)
+        else:
+            from_height = arguments.start_height
+        self.chain = records.FinalizedRecords(self.client, [self.iter_public_key, self.public_key], from_height)
 
     def run(self):
         while True:
@@ -191,6 +193,8 @@ def main():
     parser.add_argument("--iter-public-key", required=True, help="hex public key whose request records are served")
     parser.add_argument("--provider-url", required=True, help="full URL of the chat completions endpoint")
     parser.add_argument("--provider-key-file", help="file holding the provider API key; omit for a provider that needs none")
+    parser.add_argument("--start-height", type=int, default=0,
+                        help="block height below which request records are never served (default 0: serve all)")
     parser.add_argument("--send-attempt-headers", action="store_true",
                         help="send X-Session, X-Attempt and X-Request-Deploy-Id to the provider (for the fake provider)")
     Bridge(parser.parse_args()).run()

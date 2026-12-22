@@ -443,6 +443,10 @@ while True:
     except KeyboardInterrupt:
         tui.stopped()
         break
+    except utils.UnresolvedAttempt as error:
+        tui.failure(f"{type(error).__name__}: {error}")
+        tui.stopped()
+        break
     except Exception as error:
         tui.failure(f"{type(error).__name__}: {error}")
         experience = experience[:history_checkpoint]

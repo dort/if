@@ -14,9 +14,11 @@ Iter starts with a lightweight core and a minimal toolset, extending its capabil
 
 Requirements:
 
-- Python 3 with the [OpenAI Python package](https://github.com/openai/openai-python#installation)
+- Python 3 with the packages in `../requirements.txt`
 - Git 2.23 or later
-- An OpenAI-compatible API endpoint, such as [OpenRouter](https://openrouter.ai), OpenAI, or a local server
+- The local F1R3FLY shard (`../shard/up.sh`) and the bridge (`python -m chain_llm.bridge`, run from the repository root)
+
+This copy of Iter has no direct connection to a model provider. Each request is stored on the shard as a request record, the bridge sends it to the provider, and Iter reads the answer back from the shard after it is finalized. See `../docs/dev_plans/iter_llm_calls_on_shard.md`.
 
 ```sh
 git clone https://github.com/patham9/iter.git
@@ -26,13 +28,13 @@ cd iter
 ## Running
 
 ```sh
-export BASE_URL="https://openrouter.ai/api/v1"     # OpenAI-compatible endpoint
-export LLM_MODEL="anthropic/claude-sonnet-5.5"     # Model identifier
-export AI_API_KEY="..."                            # API key
+export CHAIN_SIGNING_KEY_FILE="..."      # File holding Iter's private key in hex
+export CHAIN_BRIDGE_PUBLIC_KEY="..."     # Public key of the bridge, in hex
+export LLM_MODEL="qwen/qwen4-35b-a3b"    # Model identifier
 python3 iter.py
 ```
 
-With [OpenRouter](https://openrouter.ai), a single key gives access to models from many providers, including the preset models in the terminal interface menu. For other providers, set `BASE_URL` to their endpoint, for example `https://api.openai.com/v1`.
+The provider address and the provider API key belong to the bridge. Iter is given neither.
 
 Commonly used settings:
 
@@ -42,11 +44,10 @@ Commonly used settings:
 | `LLM_BACKUP_MODEL` | (none) | Used if the primary model refuses a request or encounters an API error |
 | `LLM_PROVIDER` | `auto` | Optional OpenRouter provider or endpoint slug for the primary model |
 | `LLM_BACKUP_PROVIDER` | `auto` | Independent OpenRouter provider or endpoint slug for the backup model |
-| `BASE_URL` | `https://openrouter.ai/api/v1` | API endpoint URL |
-| `AI_API_KEY` | `dummy` | API key (set your real key for OpenRouter) |
-| `LLM_TIMEOUT` | `500` | Inference request timeout in seconds |
-| `LLM_FIRST_TOKEN_TIMEOUT` | `30` | Responses are streamed; abort the request when the first token takes longer than this many seconds |
-| `LLM_STALL_TIMEOUT` | `10` | Abort the request when, after the first token, no new chunk arrives for this many seconds |
+| `CHAIN_NODE_GRPC_PORT` | `40411` | gRPC port of Iter's own node (validator1's deploy queue) |
+| `CHAIN_SIGNING_KEY_FILE` | (none) | File holding the private key that signs Iter's request records |
+| `CHAIN_BRIDGE_PUBLIC_KEY` | (none) | Only response records signed by this key are accepted |
+| `LLM_TIMEOUT` | `500` | Seconds to wait for the request record to be finalized, and again for the response record |
 | `MAX_TOKENS` | `20000` | Maximum generated tokens per request |
 | `TOOL_CHOICE` | `required` | Tool selection mode; the terminal UI can toggle between `auto` and `required` by clicking the TOOLS label |
 

@@ -2,6 +2,30 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-22: milestone 4 (iter on the shard) built
+
+`iter/utils.py` no longer contains a provider client. `chat_completion` now stores a request record through validator1, waits for the bridge's finalized response record, and parses its body. `BASE_URL`, `AI_API_KEY` and the streaming code are removed from iter; there is no switch back to a direct call. `tests/live_iter_check.py` runs iter against the shard, the bridge and the fake provider. All 15 checks pass, and `tests/live_bridge_check.py` still passes.
+
+What the iter check shows:
+
+- iter ran a scripted `shell` tool call and a scripted `send`, each taken from a response record it read from the chain. Its second request carried the shell output.
+- Each of the three provider calls equals a request record and a response record on the observer, byte for byte.
+- iter is started with no provider address and no provider key in its environment. With the bridge stopped it reports a timeout, the provider receives nothing, and iter stores no second request record for the waiting attempt. When the bridge starts again, that attempt is answered.
+
+Behaviour Codex's audit and tests should know:
+
+- **Attempts.** `session` is iter's session UUID, new at every start. `attempt` counts from 1 within a session. Each call to the provider is one attempt, including iter's retries when the model returns no tool call and calls to the backup model.
+- **Request body.** The JSON iter would have posted, serialized once with `stream: false`. Fields: `model`, `messages`, `tools`, `max_tokens`, `tool_choice`, `enable_thinking`, and `provider` if `LLM_PROVIDER` is set.
+- **Pending attempt.** iter saves the signed request deploy in `chain_pending.json` in its working directory before sending it. After a timeout or a restart, the next model call waits for that attempt's response and does not send a new request. The answer it then uses was produced from the saved request, which can differ from the request iter would build at that moment.
+- **Outcomes.** `unknown` or `rejected` stops iter with `UnresolvedAttempt` (a new `except` clause in `iter/iter.py`). An `answered` record with an HTTP status other than 200 raises an ordinary error, and iter's loop asks again as a new attempt.
+- **Bridge `--start-height`.** New argument. Request records below that block height are never served. Both live checks pass the height at which they start, because an earlier run can leave an unanswered request on chain, and a bridge with empty state would otherwise send it to the provider.
+
+Measured: one iter step takes 46 to 55 seconds with a provider that answers instantly.
+
+Requirements: `pip install -r requirements.txt` at the repository root now covers the bridge, the checks and iter. `shard/requirements.txt` is unchanged.
+
+Not done: the audit (Codex), the bridge container and key entry (before milestone 6), and the live run against OpenRouter.
+
 ## 2026-12-22: milestone 2 (fake provider and bridge) built; handoff to Codex
 
 New code, all under `chain_llm/`:

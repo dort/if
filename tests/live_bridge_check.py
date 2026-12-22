@@ -50,6 +50,8 @@ def start_bridge():
         [sys.executable, "-m", "chain_llm.bridge", "--state-dir", str(work / "state"),
          "--node-grpc-port", str(BRIDGE_NODE_PORT), "--signing-key-file", str(work / "bridge.key"),
          "--iter-public-key", iter_key.get_public_key().to_hex(),
+         # Requests left unanswered on chain by earlier runs are not served.
+         "--start-height", str(start_height),
          "--provider-url", f"http://127.0.0.1:{PROVIDER_PORT}/chat/completions", "--send-attempt-headers"],
         cwd=ROOT)
 
@@ -72,6 +74,7 @@ def check(description, condition):
         failures.append(description)
 
 
+start_height = records.connect(OBSERVER_PORT).show_blocks(1)[0].blockNumber
 provider = subprocess.Popen([sys.executable, "-m", "chain_llm.fake_provider", "--port", str(PROVIDER_PORT),
                              "--log", str(provider_log)], cwd=ROOT)
 bridge = start_bridge()
@@ -81,7 +84,6 @@ try:
     body = json.dumps({"model": "fake", "messages": [{"role": "user", "content": 'say "hi" \\ \n ünïcödé 模型'}]},
                       ensure_ascii=False).encode()
     iter_node, observer = records.connect(ITER_NODE_PORT), records.connect(OBSERVER_PORT)
-    start_height = iter_node.show_blocks(1)[0].blockNumber
 
     def call(attempt, request_body):
         started = time.monotonic()
