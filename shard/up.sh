@@ -11,8 +11,10 @@
 #   shard/up.sh          start the shard and wait until every service is ready
 #   shard/up.sh bridge   build and start the bridge beside validator2 (the shard must be up);
 #                        then enter the provider key with shard/enter-provider-key.sh
-#   shard/up.sh down     stop the shard and the bridge, and keep the chain data and bridge state
-#   shard/up.sh reset    stop everything and delete the chain data and bridge state
+#   shard/up.sh iter     build and start iter beside validator1 (the shard must be up);
+#                        then use its terminal interface with: docker attach rnode.iter
+#   shard/up.sh down     stop everything, and keep the chain data, bridge state and iter's files
+#   shard/up.sh reset    stop everything and delete the chain data, bridge state and iter's files
 
 set -e
 
@@ -34,7 +36,7 @@ if [ "$(git -C upstream rev-parse -q --verify HEAD)" != "$UPSTREAM_COMMIT" ]; th
 fi
 
 cd upstream/docker
-cp -n .env.example .env
+[ -e .env ] || cp .env.example .env
 compose="docker compose -f shard.yml -f ../../local.yml"
 
 case "$1" in
@@ -61,6 +63,21 @@ case "$1" in
         docker build -q -f ../../../chain_llm/Dockerfile -t if-bridge ../../.. 2>/dev/null
         $compose up -d bridge
         echo "The bridge is waiting for the provider key. Run shard/enter-provider-key.sh in your own terminal."
+        exit 0 ;;
+    iter)
+        # iter sends its first request as soon as it starts. A request finalized
+        # before the bridge's first start lies below the bridge's start height
+        # and is never answered, and iter would wait for it indefinitely.
+        if [ "$(docker inspect -f '{{.State.Running}}' rnode.bridge 2>/dev/null)" != true ]; then
+            echo "Start the bridge first: shard/up.sh bridge" >&2
+            exit 1
+        fi
+        # Row 2 of keys.txt ("public key,private key,address").
+        sed -n '2p' resources/keys.txt | cut -d, -f2 > iter_signing.key
+        chmod 644 iter_signing.key
+        docker build -q -f ../../iter.Dockerfile -t if-iter ../../.. 2>/dev/null
+        $compose up -d iter
+        echo "iter is running. Use it with: docker attach rnode.iter   (leave with Ctrl-p Ctrl-q)"
         exit 0 ;;
 esac
 

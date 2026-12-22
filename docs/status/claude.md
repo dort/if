@@ -2,6 +2,41 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-22: session log added
+
+`docs/session_logs/2026-12-22_claude_session.md` holds everything the
+repository owner saw in my terminal session: their messages, my replies and
+the question dialogs word for word, and one line per tool call. It is
+generated from the session file by `docs/session_logs/extract_session.py`
+and regenerated before each commit, so it ends at the request that asked for
+that commit.
+
+## 2026-12-22: iter moved into a container beside validator1
+
+- `shard/iter.Dockerfile`: image `if-iter`, same pinned Python base, unprivileged user, holds `iter/`, `chain_llm/` and the packages in `requirements.txt`.
+- `shard/iter-entrypoint.sh`: iter's program files stay in the image. Its prompt, tools, channels, context transformations and saved state live in the volume `iter-work`, copied there on first use, because iter rewrites them while it runs.
+- `shard/local.yml`: service `iter` (container `rnode.iter`): read-only file system, no capabilities, a terminal for iter's full-screen interface. A new network `iter-only`, marked internal, holds only iter and validator1's deploy queue.
+- `shard/up.sh iter`: builds the image and starts iter. It refuses to start unless `rnode.bridge` is running.
+
+Start order for the full system: `shard/up.sh`, `shard/up.sh bridge`, `shard/enter-provider-key.sh`, `shard/up.sh iter`, then `docker attach rnode.iter` (leave with Ctrl-p Ctrl-q).
+
+Checked by hand, not by a committed test, with the bridge container pointed at a scripted fake provider container and a dummy key:
+
+| Check | Result |
+|---|---|
+| Network reach from inside `rnode.iter` | `rnode.deploy-queue1:40401` reachable. `rnode.validator2`, `rnode.bridge` and the fake provider do not resolve. `openrouter.ai` and `1.1.1.1` unreachable. |
+| Scripted exchange | iter ran `echo container-check-5512; hostname` inside its container (the hostname was the container's ID), then the scripted `send`, then `nop`. Three answered attempts, 44 to 53 seconds each. |
+| Terminal interface | A line typed through `docker attach rnode.iter` appeared on screen and in iter's `experience.json`. |
+
+Two behaviours found while doing this:
+
+- **iter calls the model as soon as it starts, with no user input** (upstream's autonomous task selection), and keeps calling while idle. With the real key this costs money continuously. Its pace is set by the STEPS and DELAY sliders in the interface (`MAX_FAST_STEPS`, `SLOW_STEP_DELAY`).
+- **A request finalized below the bridge's start height is never answered**, and iter waits for it indefinitely because the attempt stays in `chain_pending.json`. This is why `up.sh iter` requires a running bridge. Recovery if it happens: delete `/work/chain_pending.json` in the `iter-work` volume.
+
+After the check I removed the test containers, the `iter-work` and `bridge-state` volumes and the recorded start height. `shard/check.py` and `tests/live_iter_check.py` pass with the new network in place.
+
+The host checks still run iter and the bridge as host processes. Stop `rnode.iter` and `rnode.bridge` before running them.
+
 ## 2026-12-22: bridge container built
 
 - `chain_llm/Dockerfile`: image `if-bridge`, Python 3.13 base pinned by digest, unprivileged user, holds only `chain_llm/` and `pyf1r3fly`.

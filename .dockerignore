@@ -1,3 +1,6 @@
 **
 !chain_llm/*.py
 !shard/requirements.txt
+!requirements.txt
+!shard/iter-entrypoint.sh
+!iter/**
