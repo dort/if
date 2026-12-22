@@ -1,0 +1,5 @@
+https://f1r3fly.io/
+https://f1r3lang.ai/
+
+The goal is to use these tools (linked from the above URIs) to spin up a shard, then to populate one node of the shard with an iter instance (see the local repo next to the one this file is in) and another node of the shard with a qwen LLM openrouter connection that is the backend of that iter instance. If this works properly, then all communications between the iter and its (qwen) LLM will be recorded on-chain.
+
