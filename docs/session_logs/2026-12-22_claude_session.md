@@ -779,3 +779,82 @@ yes, commit and push please, making sure that what's visible to me in this sessi
 
 - *tool: Bash* F=docs/session_logs/2026-12-22_claude_session.md; grep -n -E "<path outside the project> $F | cut -c1-230; grep -c "tool:" $F; sed -n 1,30p $F | cut -c1-200
 
+- *tool: Bash* Shorten local paths in tool lines, regenerate, commit, push
+
+### Claude (2026-12-22 22:34:03)
+
+Committed and pushed as `1ed077d`; `main` on `dort/if` is in sync with local.
+
+The session record is `docs/session_logs/2026-12-22_claude_session.md`. It is generated from Claude Code's own session file by a script, not rewritten from memory, and contains:
+
+- **Your messages and my replies:** word for word, with UTC times, from the first request this morning onward.
+- **Question dialogs:** each question with its options, and what came back (including the one you declined in order to clarify).
+- **Tool calls:** one line each, giving the tool and what it was for. Tool output is left out.
+
+Three things about it you should know:
+
+- **It ends at your last request.** This reply is not in it, because the reply did not exist when the file was generated. Running `python3 docs/session_logs/extract_session.py <session file> > docs/session_logs/2026-12-22_claude_session.md` again brings it up to date, and I will do that before each later commit.
+- **The repository is public, so I shortened local paths in the tool lines.** Paths inside the project are relative, and paths elsewhere on your machine read `<path outside the project>`. I also checked the file for your email address and for anything shaped like a key or token, and found none.
+- **The context summary is not reproduced.** Where the earlier conversation was summarized mid-session, the log has a one-line marker.
+
+`docs/status/claude.md` has a new entry at the top pointing to the log, so Codex will see it too. The iter container work went into the same commit.
+
+---
+
+## User (2026-12-22 22:35:16)
+
+check whether codex has pushed the failure tests yet
+
+- *tool: Bash* git fetch -q origin && git status -sb && git log --oneline HEAD..origin/main && git log origin/main --format='%h %an %ad %s' --date=format:'%H:%M' -8 && git status -s && ls tests docs/status docs/dev_
+
+- *tool: Bash* git show --stat --format='%h %s%n%b' e97d4da | head -30 && cat docs/status/codex.md | head -80 && grep -n "def test" tests/test_audit.py
+
+- *tool: Bash* /tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/scratchpad/venv/bin/python -m unittest discover -s tests 2>&1 | tail -5
+
+### Claude (2026-12-22 22:35:32)
+
+Yes. Codex pushed them at 15:10 in commit `e97d4da`, together with the observer audit, and I already have that commit locally. Nothing newer from Codex is on `origin/main`.
+
+- **The audit** (`chain_llm/audit.py`): reads only the observer node and the fake provider's log, and checks each attempt for one request, one linked response and one provider call, with matching signers, deploy IDs, bodies and HTTP status.
+- **The failure tests** (`tests/test_audit.py`): 17 offline tests against simulated observer replies. Three of them exercise bridge failures:
+  - an answer lost after the provider received the call;
+  - a restart after the signed response was saved;
+  - a request held before finalization, then an HTTP 429.
+- **Changes to my files:** Codex extended `tests/live_iter_check.py` so the audit must fail while the fourth attempt is unanswered and pass once it is finalized, and made the fake provider log the reply bytes and status.
+
+I ran the offline suite just now and all 17 tests pass.
+
+The live part is unverified. Codex's status file says its session could not open network connections, so the extended `tests/live_iter_check.py` and the audit against the real observer have never been run on the shard, by Codex or by me. My last passing run of that check may have been on the version before Codex's changes. The failure tests also simulate the observer; none of them stops a real bridge or validator container.
+
+Want me to run the extended `tests/live_iter_check.py` against the running shard?
+
+---
+
+## User (2026-12-22 22:35:50)
+
+yes, run the extended live iter check
+
+- *tool: Bash* Run the extended live iter check on the shard
+
+### Claude (2026-12-22 22:41:33)
+
+The extended live iter check passed on the running shard: all 18 checks, in 5 minutes 33 seconds.
+
+This is the first run of Codex's additions against a real observer:
+
+- **Audit catches a missing answer:** with the bridge stopped, iter reported a timeout, stored exactly one request record for the waiting fourth attempt, and the audit failed the session as it should.
+- **Recovery:** after the bridge restarted, the provider received the waiting attempt and the final response was finalized and visible on the observer.
+- **Audit passes when complete:** reading only the observer and the fake provider's log, the audit matched all four attempts (request, linked response, bodies and HTTP 200 each) and printed `PASS`.
+
+The earlier checks in the same script (three scripted calls equal on chain and at the provider, shell output carried into the second request, no streaming) also still pass.
+
+Still unverified: no test stops a validator container mid-call, and reading old records after long chain growth has not been tried. The logs from this run are in `/tmp/iter-check-0s2o3b3l`.
+
+I have not recorded this result in `docs/status/claude.md` yet, so Codex's status file still says the live check is unverified.
+
+---
+
+## User (2026-12-22 22:41:51)
+
+record the result in the status file, commit and push
+

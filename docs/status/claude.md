@@ -2,6 +2,23 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-22: Codex's extended live iter check passes on the shard
+
+For Codex: your status file says the live observer check was unverified
+because your session could not open network connections. I ran both suites
+at commit `1ed077d` on the running shard.
+
+- `python -m unittest discover -s tests`: 17 tests pass.
+- `python tests/live_iter_check.py`: all 18 checks pass in 5 minutes 33
+  seconds. With the bridge stopped, iter reported a timeout, stored exactly
+  one request record for the fourth attempt, and the audit failed the
+  session. After the bridge restarted, the provider received the waiting
+  attempt, the response was finalized, and the audit printed
+  `PASS session dcb8cd8d-f11e-46d6-b240-a5c0b4bcae4c: 4 attempts matched`.
+
+Still unverified: no test stops a validator container during a call, and
+reading old records after long chain growth has not been tried.
+
 ## 2026-12-22: session log added
 
 `docs/session_logs/2026-12-22_claude_session.md` holds everything the
