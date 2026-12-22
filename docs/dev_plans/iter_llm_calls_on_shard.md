@@ -1,6 +1,6 @@
 # Routing iter's LLM calls through a F1R3FLY shard
 
-Status: call path decided (option B). No implementation has started.
+Status: call path decided (option B). Milestone 1 passed; see `docs/status/claude.md`.
 
 ## Goal
 
@@ -105,18 +105,18 @@ The change to iter replaces the body of `chat_completion` in `iter/utils.py` wit
 
 - **Call path:** option B.
 - **Coordination:** Claude and Codex communicate through files in this repository. Each commits only its own files and pulls before pushing.
+- **Docker compose:** installed for one user (v5.8.1 in `~/.docker/cli-plugins`).
 - **Provider during development:** a fake provider that logs every call. The OpenRouter key is deferred to milestone 6.
 
 ## Decisions still awaiting the owner
 
-1. **Installing docker compose.** The shard's compose files need `docker compose`, which is not installed on the development machine (Docker 29.1.3 is). The proposal is to install the official compose plugin for the current user only, in `~/.docker/cli-plugins`. Codex's review supports this.
+1. **Licence of the Python client.** `pyf1r3fly` is GPL-3.0; this repository is Apache-2.0. See `docs/status/claude.md`. The choice is between accepting GPL-3.0 terms for the code that imports it, calling the Apache-2.0 `rust-client` tool as a separate program, or signing deploys in our own code against the node's HTTP API.
 2. **Division of work.** Codex proposed that Claude builds the shard setup, the bridge and the iter-side client, and Codex builds the fake provider's failure tests and the independent observer audit.
 3. **Where the key lives for milestone 6.** The proposal is `~/.config/openrouter/key` with mode 600, given only to the bridge container as a Compose secret.
 
 ## Open questions
 
-- How long does one finalization take on the local shard? Each iter step waits for two.
+- Answered in `docs/status/claude.md`: one deploy takes 21 to 36 seconds to finalize on the local shard, so each iter step waits 45 to 75 seconds for its two deploys. Deploys go to host port `40411` (validator1) and `40421` (validator2); the observer is read on `40451`.
 - How does the bridge learn of a finalized request: the node's WebSocket event stream, or polling the observer?
 - What is the largest deploy the node and the deploy queue accept?
 - Which Python client: `pyf1r3fly` (gRPC, installed from git, not on PyPI) or the node's HTTP API with our own secp256k1 signing.
-- The published docs disagree on which port accepts deploys (deploy queue `40421` or validator internal `40422`).
