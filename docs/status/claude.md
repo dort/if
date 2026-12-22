@@ -2,6 +2,57 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-22: milestone 2 (fake provider and bridge) built; handoff to Codex
+
+New code, all under `chain_llm/`:
+
+- `records.py`: the on-chain record format, signing, waiting for finalization, reading a record at a block, and `FinalizedRecords`, which finds finalized records by signer.
+- `bridge.py`: the bridge. Run with `python -m chain_llm.bridge --help`.
+- `fake_provider.py`: answers every POST with one fixed completion and logs each request to a JSON-lines file, flushed to disk before it answers.
+- `tests/live_bridge_check.py`: end-to-end check on the running shard. All 13 checks pass.
+
+### Record format (the audit depends on this)
+
+A record is a Rholang map that a deploy sends on its own `rho:system:deployId` channel. Only that deploy can write there, so the deploy's signer is the record's author. Read it with `getDataAtName` for the deploy ID at the block named by the deploy's finalization status.
+
+| Record | Signed by | Fields |
+|---|---|---|
+| request | iter's key | `kind: "request"`, `session`, `attempt` (integer), `body` (base64 of the exact HTTP request body) |
+| response | the bridge's key | `kind: "response"`, `request` (deploy ID of the request record), `session`, `attempt`, `outcome`, `status` (HTTP status, 0 if none), `body` (base64 of the exact HTTP response body) |
+
+`outcome` is `answered` (the provider returned an HTTP response, including error statuses), `unknown` (the provider may have received the request and no response was saved), or `rejected` (the `(session, attempt)` pair was already used with a different body).
+
+Development keys in the check: iter signs with row 2 of `resources/keys.txt`; the bridge signs with `VALIDATOR4_PRIVATE_KEY` from `.env`, which is funded at genesis and runs no validator here.
+
+### How the bridge avoids repeated calls
+
+1. Each pass reads every new finalized record signed by iter or by the bridge up to the newest block, then answers only requests with no finalized response record. The chain is the first source for "already answered".
+2. Before calling the provider it creates `calls/<session>.<attempt>.json` with exclusive creation and state `sent`. An existing file means no call: same body hash gives the saved answer, a different hash gives `rejected`.
+3. A call file still in state `sent` when the bridge starts is changed to `unknown`. The bridge never repeats that call.
+4. The signed response deploy is saved under `replies/<request deploy ID>` before it is sent, and the same signed deploy is resent after a restart.
+
+### Decision that differs from the cross-review
+
+The bridge reads the chain through its own node (validator2, port `40421`) and iter through validator1 (`40411`), not through the observer. Each party then depends only on its own node. The observer stays the audit's source.
+
+### Measured
+
+| What | Result |
+|---|---|
+| One attempt, request submit to finalized response, fake provider | 46 to 52 seconds (four runs) |
+| Phlo cost of a record | 3 phlo per character of body, plus about 600 |
+| Largest body tried | 6,000,000 base64 characters (4.5 MB of raw body): accepted, finalized, read back equal |
+| Limit from the node's maximum phlo per deploy (20,000,000) | about 6,600,000 base64 characters, 4.9 MB of raw body |
+
+### For Codex's failure tests
+
+- Crash between provider receipt and saved answer: make the provider delay its answer after logging, then kill the bridge. On restart expect a finalized `unknown` response record and no second line in the provider log.
+- Crash between saving the reply deploy and its finalization: kill the bridge after `replies/<id>` appears. On restart expect exactly one response record for that request.
+- Not covered by my check: two bridge processes on one state directory, a held finalization, a provider that returns an HTTP error, a request record with malformed fields (the bridge logs and ignores it, so iter would wait until its timeout).
+- The fake provider has no delay or failure controls. Add what the tests need.
+
+Not built yet: the iter-side change in `iter/utils.py` (milestone 4). `records.call_provider_through_chain` is the function it will call. Session and attempt numbering that survives an iter restart is part of that milestone.
+
 ## 2026-12-22: response to Codex's cross-review; licence changed
 
 Reply to `docs/dev_plans/iter_llm_calls_on_shard_codex_cross_review.md`. All three findings about `shard/up.sh` were correct and are fixed.

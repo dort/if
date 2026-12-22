@@ -1,0 +1,185 @@
+"""On-chain records of the traffic between iter and its model provider.
+
+A record is a Rholang map written by one deploy to that deploy's own
+`rho:system:deployId` channel. Only the deploy itself can write to that
+channel, so the deploy's signature identifies who wrote the record.
+
+Request record, signed by iter:
+    {"kind": "request", "session": <iter session ID>, "attempt": <integer>,
+     "body": <base64 of the HTTP request body sent to the provider>}
+
+Response record, signed by the bridge:
+    {"kind": "response", "request": <deploy ID of the request record>,
+     "session": ..., "attempt": ..., "outcome": <see OUTCOMES>,
+     "status": <HTTP status, 0 if there was none>,
+     "body": <base64 of the HTTP response body, "" if there was none>}
+
+An attempt is one call to the provider. The pair (session, attempt) names it.
+A deploy ID is the hex form of the deploy's signature.
+"""
+import base64
+import re
+import time
+
+from f1r3fly.client import F1r3flyClient
+from f1r3fly.par import par_value
+from f1r3fly.pb.CasperMessage_pb2 import DeployDataProto
+from f1r3fly.pb.DeployServiceCommon_pb2 import DEPLOY_STATE_FINALIZED, DEPLOY_STATE_PENDING
+from f1r3fly.util import create_deploy_data
+
+SHARD_ID = "root"
+# answered: the provider returned an HTTP response, stored in status and body.
+# unknown:  the provider may have received the request, and no response was saved.
+# rejected: the (session, attempt) pair was already used with a different body.
+OUTCOMES = ("answered", "unknown", "rejected")
+
+# Storing a string costs 3 phlo per character on node 0.4.46 (measured from
+# 1,000 to 6,000,000 characters), plus under 1,000 phlo for the rest of the term.
+PHLO_PER_TERM_CHARACTER = 4
+PHLO_BASE = 100_000
+
+# Field values are written into the Rholang source between double quotes with
+# no escaping, so they are restricted to characters that need none.
+_SAFE_VALUE = re.compile(r"[A-Za-z0-9+/=_.:-]*\Z")
+_UNLIMITED_MESSAGE_SIZE = (("grpc.max_send_message_length", -1), ("grpc.max_receive_message_length", -1))
+_SCAN_CHUNK_BLOCKS = 50
+
+
+def connect(grpc_port):
+    """Connects to a node or deploy queue published on the loopback address."""
+    return F1r3flyClient("127.0.0.1", grpc_port, grpc_options=_UNLIMITED_MESSAGE_SIZE)
+
+
+def request_record(session, attempt, body):
+    return {"kind": "request", "session": session, "attempt": attempt,
+            "body": base64.b64encode(body).decode()}
+
+
+def response_record(request_deploy_id, session, attempt, outcome, status=0, body=b""):
+    if outcome not in OUTCOMES:
+        raise ValueError(f"unknown outcome {outcome!r}")
+    return {"kind": "response", "request": request_deploy_id, "session": session, "attempt": attempt,
+            "outcome": outcome, "status": status, "body": base64.b64encode(body).decode()}
+
+
+def record_term(record):
+    """Returns the Rholang source of a deploy that stores `record`."""
+    fields = []
+    for name, value in record.items():
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            raise ValueError(f"field {name!r} must be an integer or a string")
+        if isinstance(value, str) and not _SAFE_VALUE.match(value):
+            raise ValueError(f"field {name!r} holds a character that would need escaping in Rholang")
+        fields.append('"%s": %s' % (name, value if isinstance(value, int) else '"%s"' % value))
+    return "new deployId(`rho:system:deployId`) in { deployId!({%s}) }" % ", ".join(fields)
+
+
+def sign_record(client, key, record):
+    """Returns a signed deploy that stores `record`. Sending it is a separate step
+    so that the caller can save the signed deploy first and resend the same one."""
+    term = record_term(record)
+    price, limit = client.resolve_deploy_phlo(None, PHLO_BASE + PHLO_PER_TERM_CHARACTER * len(term))
+    latest_block_number = client.show_blocks(1)[0].blockNumber
+    return create_deploy_data(key, term, price, limit, latest_block_number, shard_id=SHARD_ID)
+
+
+def deploy_from_bytes(data):
+    deploy = DeployDataProto()
+    deploy.ParseFromString(data)
+    return deploy
+
+
+def wait_finalized(client, deploy_id, timeout_seconds):
+    """Waits until the deploy is finalized and returns the hash of the block that
+    holds it. Raises RuntimeError if the deploy failed, expired or was refused."""
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        status = client.deploy_finalization_status(deploy_id)
+        if status.state == DEPLOY_STATE_FINALIZED:
+            return status.latestBlockHash.hex()
+        if status.state != DEPLOY_STATE_PENDING:
+            raise RuntimeError(f"deploy {deploy_id[:16]} ended in state {status.state}")
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"deploy {deploy_id[:16]} not finalized after {timeout_seconds}s")
+        time.sleep(2)
+
+
+def read_record(client, deploy_id, block_hash):
+    """Returns the record that the deploy stored, read at the given block, or None."""
+    data = client.get_data_at_deploy_id(deploy_id, block_hash=block_hash)
+    if data is None or not data.par:
+        return None
+    value = par_value(data.par[0])
+    return value if isinstance(value, dict) else None
+
+
+class FinalizedRecords:
+    """Finds finalized records signed by given keys, by reading blocks in height order.
+
+    `signers` are public keys in hex. A deploy counts only if it is signed by one
+    of them, did not fail, and its finalization status is "finalized".
+
+    `next_height` is the lowest block height that may still hold an undelivered
+    record. A caller that saves it and passes it back as `from_height` after a
+    restart is given every record at or above that height again, so the caller
+    must recognise records it has already handled by deploy ID.
+    """
+
+    def __init__(self, client, signers, from_height):
+        self.client = client
+        self.signers = set(signers)
+        self.next_height = from_height
+        self._settled_blocks = set()
+
+    def poll(self):
+        """Returns [(deploy_id, signer, record)] for records finalized since the last call."""
+        found = []
+        tip = self.client.show_blocks(1)[0].blockNumber
+        lowest_unsettled = None
+        for start in range(self.next_height, tip + 1, _SCAN_CHUNK_BLOCKS):
+            for light in self.client.get_blocks_by_heights(start, min(start + _SCAN_CHUNK_BLOCKS - 1, tip)):
+                if light.blockHash in self._settled_blocks:
+                    continue
+                if self._read_block(light.blockHash, found):
+                    self._settled_blocks.add(light.blockHash)
+                elif lowest_unsettled is None or light.blockNumber < lowest_unsettled:
+                    lowest_unsettled = light.blockNumber
+        self.next_height = tip + 1 if lowest_unsettled is None else lowest_unsettled
+        return found
+
+    def _read_block(self, block_hash, found):
+        """Appends the block's finalized records to `found`. Returns False if a
+        deploy in the block is still pending, in which case the block is read again."""
+        deploys = [d for d in self.client.show_block(block_hash).deploys
+                   if d.deployer in self.signers and not d.errored]
+        statuses = [self.client.deploy_finalization_status(d.sig) for d in deploys]
+        if any(s.state == DEPLOY_STATE_PENDING for s in statuses):
+            return False
+        for deploy, status in zip(deploys, statuses):
+            # A deploy can appear in more than one block. Its record is delivered
+            # once, from the block its finalization status names.
+            if status.state == DEPLOY_STATE_FINALIZED and status.latestBlockHash.hex() == block_hash:
+                record = read_record(self.client, deploy.sig, block_hash)
+                if record is not None:
+                    found.append((deploy.sig, deploy.deployer, record))
+        return True
+
+
+def call_provider_through_chain(client, key, bridge_public_key, session, attempt, body, timeout_seconds):
+    """Stores a request record, waits for the bridge's response record to be
+    finalized, and returns (request deploy ID, response record).
+
+    `client` is the caller's own node. `body` is the exact HTTP request body.
+    """
+    start_height = client.show_blocks(1)[0].blockNumber
+    deploy = sign_record(client, key, request_record(session, attempt, body))
+    request_deploy_id = client.send_deploy(deploy)
+    wait_finalized(client, request_deploy_id, timeout_seconds)
+    responses = FinalizedRecords(client, [bridge_public_key], start_height)
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        for _, _, record in responses.poll():
+            if record.get("kind") == "response" and record.get("request") == request_deploy_id:
+                return request_deploy_id, record
+        time.sleep(2)
+    raise TimeoutError(f"no finalized response to request {request_deploy_id[:16]} after {timeout_seconds}s")

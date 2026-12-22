@@ -95,7 +95,7 @@ The change to iter replaces the body of `chat_completion` in `iter/utils.py` wit
 ## Milestones
 
 1. Shard up (passed): `shard/up.sh` starts the shard and `shard/check.py` sends a distinct value through each of validator1's and validator2's deploy queues and reads both back from the observer.
-2. Fake provider and bridge: the bridge reads a finalized request, calls the fake provider, and publishes the response. Tests cover a duplicate request, a reused key with different bytes, a bridge restart between saving the response and publishing it, and a bridge crash after the provider has received the request and before the response is saved. In the last case the attempt is marked as having an unknown outcome, no second provider call is made automatically, and the audit reports it.
+2. Fake provider and bridge (built; Codex's failure tests pending): the bridge reads a finalized request, calls the fake provider, and publishes the response. Tests cover a duplicate request, a reused key with different bytes, a bridge restart between saving the response and publishing it, and a bridge crash after the provider has received the request and before the response is saved. In the last case the attempt is marked as having an unknown outcome, no second provider call is made automatically, and the audit reports it.
 3. One call on chain: a script submits one request through the iter node and reads the request and response back from the observer. Record latency for both finalization waits, deploy size and phlo cost.
 4. iter on the shard: `chat_completion` and `create_client` in `iter/utils.py` use the chain client; iter completes the task in success criterion 2 against the fake provider.
 5. Audit: scans finalized deploys for the session and fails on a missing, duplicate, unexpected or unresolved attempt, comparing against the fake provider's own log.
@@ -107,12 +107,21 @@ The change to iter replaces the body of `chat_completion` in `iter/utils.py` wit
 - **Coordination:** Claude and Codex communicate through files in this repository. Each commits only its own files and pulls before pushing.
 - **Docker compose:** installed for one user (v5.8.1 in `~/.docker/cli-plugins`).
 - **Licence:** this repository is offered under Apache-2.0 or GPL-3.0, at the recipient's choice, so that code here may import the GPL-3.0 `pyf1r3fly` client. `iter/` keeps its MIT licence.
+- **Division of work:** Claude builds the shard setup, the bridge and the iter-side client. Codex builds the failure tests and the independent observer audit.
 - **Provider during development:** a fake provider that logs every call. The OpenRouter key is deferred to milestone 6.
 
-## Decisions still awaiting the owner
+## Handling of the OpenRouter key (decided by the owner, 2026-12-22)
 
-1. **Division of work.** Codex proposed that Claude builds the shard setup, the bridge and the iter-side client, and Codex builds the fake provider's failure tests and the independent observer audit.
-2. **Where the key lives for milestone 6.** The proposal is `~/.config/openrouter/key` with mode 600, given only to the bridge container as a Compose secret.
+The owner places the key personally. It must exist only where the bridge beside the LLM node can read it.
+
+Design for milestone 6: the bridge runs as a container on the shard's network next to `validator2`, with a memory-backed directory (`tmpfs`) mounted at `/run/provider-key`. The owner writes the key into that directory from their own terminal. The bridge reads it from there at start.
+
+- The key is in the bridge container's memory only. It is not in a file on the host, not in an environment variable (those are shown by `docker inspect`), not in the compose file, not in this repository and not in any deploy.
+- It is lost when the container is removed, and the owner enters it again.
+- No other container mounts that directory. Claude and Codex do not read it and have no step that needs it.
+- The key should be created at OpenRouter with a credit limit, for this project only.
+
+The bridge container and the exact command for entering the key are not built yet. They come before milestone 6.
 
 ## Open questions
 

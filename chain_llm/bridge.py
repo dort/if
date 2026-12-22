@@ -1,0 +1,200 @@
+"""The bridge between the shard and the model provider.
+
+It reads finalized request records signed by iter from its own node, sends each
+request body to the provider once, and stores the provider's answer on chain as
+a response record. A request is sent to the provider only after the deploy that
+recorded it is finalized.
+
+Usage:
+    python -m chain_llm.bridge --state-dir DIR --node-grpc-port 40421 \
+        --signing-key-file FILE --iter-public-key HEX --provider-url URL \
+        [--provider-key-file FILE] [--send-attempt-headers]
+
+State kept on disk under --state-dir, so that a restart never repeats a call:
+    calls/<session>.<attempt>.json   one file per provider call, created before the call
+    replies/<request deploy ID>      the signed response deploy, saved before it is sent
+    next_height                      where reading the chain resumes
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from f1r3fly.client import DeployAdmissionRefused
+from f1r3fly.crypto import PrivateKey
+
+from chain_llm import records
+
+PROVIDER_TIMEOUT_SECONDS = 600
+FINALIZATION_TIMEOUT_SECONDS = 300
+POLL_SECONDS = 2
+# After a restart the chain is read again from this many blocks before the saved
+# height. Records already answered are recognised by their deploy ID.
+RESCAN_OVERLAP_BLOCKS = 20
+# The session ID becomes part of a file name under calls/.
+_SESSION = re.compile(r"[A-Za-z0-9-]{1,64}\Z")
+
+
+def write_durably(path, data):
+    """Replaces the file's content so that a crash leaves either the old or the new content."""
+    temporary = path.with_name(path.name + ".tmp")
+    with open(temporary, "wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(temporary, path)
+
+
+def well_formed(request):
+    """True if a request record has the fields and value shapes the bridge relies on."""
+    session, attempt, body = request.get("session"), request.get("attempt"), request.get("body")
+    if not (isinstance(session, str) and _SESSION.match(session)):
+        return False
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
+        return False
+    try:
+        base64.b64decode(body, validate=True)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+class Bridge:
+    def __init__(self, arguments):
+        self.state = Path(arguments.state_dir)
+        (self.state / "calls").mkdir(parents=True, exist_ok=True)
+        (self.state / "replies").mkdir(exist_ok=True)
+        self.key = PrivateKey.from_hex(Path(arguments.signing_key_file).read_text().strip())
+        self.public_key = self.key.get_public_key().to_hex()
+        self.iter_public_key = arguments.iter_public_key
+        self.provider_url = arguments.provider_url
+        self.provider_key = Path(arguments.provider_key_file).read_text().strip() if arguments.provider_key_file else None
+        self.send_attempt_headers = arguments.send_attempt_headers
+        self.client = records.connect(arguments.node_grpc_port)
+        self.requests = {}          # request deploy ID -> request record, finalized and not yet answered on chain
+        self.answered = set()       # request deploy IDs that have a finalized response record
+
+        # A call file left in state "sent" means the previous process stopped
+        # between sending a request and saving the answer. The provider may have
+        # served it, so the outcome is unknown and the call is never repeated.
+        for path in (self.state / "calls").glob("*.json"):
+            call = json.loads(path.read_text())
+            if call["state"] == "sent":
+                call["state"] = "unknown"
+                write_durably(path, json.dumps(call).encode())
+
+        height_file = self.state / "next_height"
+        saved_height = int(height_file.read_text()) if height_file.exists() else 0
+        self.chain = records.FinalizedRecords(
+            self.client, [self.iter_public_key, self.public_key], max(0, saved_height - RESCAN_OVERLAP_BLOCKS))
+
+    def run(self):
+        while True:
+            # Read every record up to the newest block before answering anything,
+            # so that a request whose response is already on chain is not answered twice.
+            for deploy_id, signer, record in self.chain.poll():
+                if signer == self.public_key and record.get("kind") == "response":
+                    self.answered.add(record.get("request"))
+                elif signer == self.iter_public_key and record.get("kind") == "request":
+                    if well_formed(record):
+                        self.requests[deploy_id] = record
+                    else:
+                        print(f"ignoring malformed request record in deploy {deploy_id[:16]}", file=sys.stderr)
+            for deploy_id in [d for d in self.requests if d not in self.answered]:
+                self.answer(deploy_id, self.requests[deploy_id])
+            for deploy_id in self.answered:
+                self.requests.pop(deploy_id, None)
+            write_durably(self.state / "next_height", str(self.chain.next_height).encode())
+            time.sleep(POLL_SECONDS)
+
+    def answer(self, request_deploy_id, request):
+        reply_file = self.state / "replies" / request_deploy_id
+        if reply_file.exists():
+            deploy = records.deploy_from_bytes(reply_file.read_bytes())
+        else:
+            deploy = records.sign_record(self.client, self.key, self.response_for(request_deploy_id, request))
+            write_durably(reply_file, deploy.SerializeToString())
+        # The node accepts a deploy it already holds, so sending the saved deploy
+        # again after a restart does not create a second response record.
+        try:
+            self.client.send_deploy(deploy)
+            records.wait_finalized(self.client, deploy.sig.hex(), FINALIZATION_TIMEOUT_SECONDS)
+        except (DeployAdmissionRefused, RuntimeError) as error:
+            # The node refused the deploy, or it failed or expired. Discard it so
+            # that the next pass signs a new deploy carrying the same saved answer.
+            print(f"response deploy for {request_deploy_id[:16]} was not finalized: {error}", file=sys.stderr)
+            reply_file.unlink()
+            return
+        self.answered.add(request_deploy_id)
+        print(f"answered request {request_deploy_id[:16]} with deploy {deploy.sig.hex()[:16]}", flush=True)
+
+    def response_for(self, request_deploy_id, request):
+        """Returns the response record for a request, calling the provider only if
+        this (session, attempt) pair has never been sent before."""
+        session, attempt = request["session"], request["attempt"]
+        body = base64.b64decode(request["body"])
+        digest = hashlib.sha256(body).hexdigest()
+        call_file = self.state / "calls" / f"{session}.{attempt}.json"
+        try:
+            # Exclusive creation is the claim: only one creator succeeds.
+            with open(call_file, "x") as file:
+                json.dump({"state": "sent", "request_sha256": digest, "request_deploy_id": request_deploy_id}, file)
+                file.flush()
+                os.fsync(file.fileno())
+        except FileExistsError:
+            call = json.loads(call_file.read_text())
+        else:
+            call = self.call_provider(call_file, digest, request_deploy_id, session, attempt, body)
+
+        if call["request_sha256"] != digest:
+            return records.response_record(request_deploy_id, session, attempt, "rejected")
+        if call["state"] == "answered":
+            return records.response_record(request_deploy_id, session, attempt, "answered",
+                                           call["status"], base64.b64decode(call["response"]))
+        return records.response_record(request_deploy_id, session, attempt, "unknown")
+
+    def call_provider(self, call_file, digest, request_deploy_id, session, attempt, body):
+        headers = {"Content-Type": "application/json"}
+        if self.provider_key:
+            headers["Authorization"] = "Bearer " + self.provider_key
+        if self.send_attempt_headers:
+            headers.update({"X-Session": session, "X-Attempt": str(attempt), "X-Request-Deploy-Id": request_deploy_id})
+        call = {"request_sha256": digest, "request_deploy_id": request_deploy_id}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.provider_url, data=body, headers=headers),
+                                        timeout=PROVIDER_TIMEOUT_SECONDS) as reply:
+                call.update(state="answered", status=reply.status, response=base64.b64encode(reply.read()).decode())
+        except urllib.error.HTTPError as error:
+            # An HTTP error status is an answer from the provider and is recorded as one.
+            call.update(state="answered", status=error.code, response=base64.b64encode(error.read()).decode())
+        except OSError as error:
+            # No HTTP response arrived (connection failure, timeout, connection
+            # closed mid-response). The provider may still have served the request.
+            print(f"provider call for attempt {session}.{attempt} had no response: {error}", file=sys.stderr)
+            call.update(state="unknown")
+        write_durably(call_file, json.dumps(call).encode())
+        return call
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--state-dir", required=True)
+    parser.add_argument("--node-grpc-port", type=int, required=True, help="gRPC port of the bridge's own node")
+    parser.add_argument("--signing-key-file", required=True, help="file holding the bridge's private key in hex")
+    parser.add_argument("--iter-public-key", required=True, help="hex public key whose request records are served")
+    parser.add_argument("--provider-url", required=True, help="full URL of the chat completions endpoint")
+    parser.add_argument("--provider-key-file", help="file holding the provider API key; omit for a provider that needs none")
+    parser.add_argument("--send-attempt-headers", action="store_true",
+                        help="send X-Session, X-Attempt and X-Request-Deploy-Id to the provider (for the fake provider)")
+    Bridge(parser.parse_args()).run()
+
+
+if __name__ == "__main__":
+    main()
