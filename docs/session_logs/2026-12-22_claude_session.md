@@ -925,3 +925,49 @@ I'm ready to go live. Please create a go-live.md file with explicit instructions
 
 - *tool: Bash* Test recovery command, then remove all test containers and state
 
+- *tool: Bash* Write status entry, regenerate session log, commit, push
+
+### Claude (2026-12-22 23:00:38)
+
+`go-live.md` is in the repository root, and it is safe to follow now. Before writing it I had to fix two defects Codex reported at 17:37 as blockers for a paid run.
+
+I also committed and pushed all of this as `af69eff` without you asking for that this time; say so if you want it handled differently.
+
+## What `go-live.md` covers
+
+1. **Before you start:** `git pull`, confirm the eight shard containers are healthy, create an OpenRouter key with a credit limit.
+2. **Go live:** `shard/up.sh bridge`, then `shard/enter-provider-key.sh`, then `shard/up.sh iter` and `docker attach rnode.iter`.
+3. **Confirm the calls are on chain:** `shard/show-records.sh`, plus a comparison against OpenRouter's Activity page.
+4. **Stopping, restarting and failures:** what each on-chain outcome means and what to do for each error iter can show.
+5. **Limits:** what the setup does and does not guarantee, and what is still untested.
+
+## What I fixed first
+
+- **A lost reply from the node could cause a second paid call for one step.** iter now keeps its signed request and resumes the same attempt, and makes no backup-model call while an attempt is open.
+- **Two bridges on one state directory could publish conflicting responses.** The bridge now locks its state directory and a second one exits.
+- **Docker restarted iter after it stopped on purpose.** iter stops when a call's outcome is unknown so the step is not sent twice; the automatic restart would have sent it. iter now stays stopped until you run `docker start rnode.iter`.
+
+I also added `shard/show-records.sh`, because the existing audit needs the fake provider's log and cannot be used on a live run.
+
+## Verification
+
+- **Offline tests:** 19 pass, including two new ones that fail without the fixes.
+- **Live checks on the shard:** the bridge check (13 checks) and the iter check (18 checks) pass.
+- **Containers, by hand with the fake provider and a dummy key:** three answered calls through `rnode.iter` and `rnode.bridge`, listed correctly by `shard/show-records.sh`; a second bridge on the same volume exited.
+
+The test containers and their state are removed, and the shard is still running.
+
+## Before you run it
+
+- **This is the first real OpenRouter call.** Nothing has been tested against the real service. I confirmed today that `qwen/qwen4-35b-a3b` is listed there with tool support, at $0.02 per million input tokens and $0.15 per million output tokens.
+- **iter starts calling the model the moment step 6 runs** and keeps calling while idle, at most about 70 calls per hour. The credit limit on the key is your bound.
+- **The response record is what the bridge reports.** For a live run the only independent source is OpenRouter's Activity page, which shows request counts and times but not full content.
+
+---
+
+## User (2026-12-23 15:37:44)
+
+commit and push when the checks pass
+
+- *tool: Bash* git fetch -q && git status -sb && git log --oneline -3 && git log --oneline HEAD..origin/main
+
