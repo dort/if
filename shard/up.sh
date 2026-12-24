@@ -7,6 +7,10 @@
 # commit below into shard/upstream/, which git ignores. The node image is
 # pinned by digest so every team member runs the same binary.
 #
+# iter and the bridge sign with private keys that are kept outside this
+# repository: in ../learning_mcp/iterfly-keys beside this repository, or in the
+# directory named by IF_KEYS_DIR. See the README.md in that directory.
+#
 # Usage:
 #   shard/up.sh          start the shard and wait until every service is ready
 #   shard/up.sh bridge   build and start the bridge beside validator2 (the shard must be up);
@@ -41,6 +45,17 @@ cd upstream/docker
 [ -e .env ] || cp .env.example .env
 compose="docker compose -f shard.yml -f ../../local.yml"
 
+# Read by local.yml. The public keys are empty until the key files exist;
+# "bridge" and "iter" below refuse to start without them.
+export KEYS_DIR="${IF_KEYS_DIR:-$(cd ../../../.. && pwd)/learning_mcp/iterfly-keys}"
+export ITER_PUBLIC_KEY="$(cat "$KEYS_DIR/iter.public.key" 2>/dev/null || true)"
+export BRIDGE_PUBLIC_KEY="$(cat "$KEYS_DIR/bridge.public.key" 2>/dev/null || true)"
+require_keys() {
+    for file in iter.private.key iter.public.key bridge.private.key bridge.public.key; do
+        [ -s "$KEYS_DIR/$file" ] || { echo "Signing key file missing: $KEYS_DIR/$file" >&2; exit 1; }
+    done
+}
+
 case "$1" in
     down)
         $compose down
@@ -50,6 +65,7 @@ case "$1" in
         sed -i '/^BRIDGE_START_HEIGHT=/d' .env
         exit 0 ;;
     bridge)
+        require_keys
         # The bridge never serves request records below BRIDGE_START_HEIGHT. It is
         # set once per chain, to the height above the last finalized block when
         # the bridge is first started, so that requests left on chain by earlier
@@ -62,9 +78,14 @@ case "$1" in
             [ -n "$height" ] || { echo "Could not read the last finalized block from the observer." >&2; exit 1; }
             printf '\nBRIDGE_START_HEIGHT=%s\n' "$((height + 1))" >> .env
         fi
-        sed -n 's/^VALIDATOR4_PRIVATE_KEY=//p' .env > bridge_signing.key
-        chmod 644 bridge_signing.key
         docker build -q -f ../../../chain_llm/Dockerfile -t if-bridge ../../.. 2>/dev/null
+        # The accounts of iter's and the bridge's keys pay for their deploys. They
+        # are funded from the account of the development key in row 2 of
+        # keys.txt ("public key,private key,address"), which holds funds from genesis.
+        sed -n '2p' resources/keys.txt | cut -d, -f2 > funding.key
+        docker run --rm --network host -v "$PWD/funding.key:/run/funding.key:ro" --entrypoint python if-bridge \
+            -m chain_llm.fund --from-key-file /run/funding.key \
+            --to-public-key "$ITER_PUBLIC_KEY" --to-public-key "$BRIDGE_PUBLIC_KEY"
         $compose up -d bridge
         echo "The bridge is waiting for the provider key. Run shard/enter-provider-key.sh in your own terminal."
         exit 0 ;;
@@ -76,9 +97,7 @@ case "$1" in
             echo "Start the bridge first: shard/up.sh bridge" >&2
             exit 1
         fi
-        # Row 2 of keys.txt ("public key,private key,address").
-        sed -n '2p' resources/keys.txt | cut -d, -f2 > iter_signing.key
-        chmod 644 iter_signing.key
+        require_keys
         docker build -q -f ../../iter.Dockerfile -t if-iter ../../.. 2>/dev/null
         $compose up -d iter
         echo "iter is running. Use it with: docker attach rnode.iter   (leave with Ctrl-p Ctrl-q)"

@@ -21,7 +21,7 @@ Success is verifiable when all of these hold:
 | deploy | A signed Rholang program submitted to one validator. Deploys are not forwarded between validators, so the validator that receives a deploy is the one that executes it first. |
 | system process | A Rholang channel implemented in the node binary instead of in Rholang. `rho:ollama:chat` is one: sending `(model, prompt, ack)` to it makes the node perform an HTTP request and send the reply on `ack`. |
 | replay | Re-execution of a block by the validators that did not create it. For system processes that call outside services, the creating validator stores the reply in the block's event log, and replaying validators read that stored reply and make no outside call. |
-| iter node | `validator1`. iter runs in the container `rnode.iter` on a network that holds only this node's deploy queue and has a route to the internet (owner's decision, 2026-12-23). It signs with a key funded at genesis and reads chain state through this node. |
+| iter node | `validator1`. iter runs in the container `rnode.iter` on a network that holds only this node's deploy queue and has a route to the internet (owner's decision, 2026-12-23). It signs with a private key kept outside this repository, whose account `shard/up.sh bridge` funds, and reads chain state through this node. |
 | LLM node | `validator2`. The only node configured with a route to OpenRouter. |
 | request | The JSON body iter would have posted to `/chat/completions`: `model`, `messages`, `tools`, `tool_choice`, `max_tokens`. |
 | response | The JSON chat completion the model returns, including `tool_calls`. |

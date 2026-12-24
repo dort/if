@@ -78,7 +78,19 @@ only the live run, run `shard/up.sh reset` and then `shard/up.sh`. This
 deletes the current chain **and also iter's files and the bridge's record of
 calls**, so use it only before the first run, never to tidy up afterwards.
 
-**3. Create the OpenRouter key.**
+**3. Check that the signing keys are in place.** iter and the bridge sign
+their records with private keys that are kept in the private repository
+`learning_mcp`, not in this one.
+
+```sh
+ls ../learning_mcp/iterfly-keys
+```
+
+It must list `iter.private.key`, `iter.public.key`, `bridge.private.key` and
+`bridge.public.key`. If your copy of that repository is somewhere else, set
+`IF_KEYS_DIR` to the directory before running any `shard/` script.
+
+**3a. Create the OpenRouter key.**
 
 - Sign in at https://openrouter.ai and make sure the account has credits.
 - Create a new key for this project only (Settings, then API Keys). A
@@ -109,8 +121,10 @@ shard/up.sh bridge
 ```
 
 It builds the bridge image, records the height above the last finalized block
-as the height below which requests are never served, starts `rnode.bridge`,
-and prints `The bridge is waiting for the provider key.`
+as the height below which requests are never served, gives the accounts of
+the two signing keys funds on the chain if they have none (about a minute,
+the first time on a chain), starts `rnode.bridge`, and prints
+`The bridge is waiting for the provider key.`
 
 Before giving it the key, check that no request is already waiting:
 
@@ -385,10 +399,14 @@ When you are finished for good, also revoke the key at OpenRouter.
   this machine that can run `docker` commands could still read it from the
   running container. Claude and Codex run under your account and therefore
   could; neither has a step that does.
-- **The signing keys of iter and the bridge are public development keys**
-  from the F1R3FLY repository. Anyone who can reach the shard's ports could
-  sign a request as iter and cause a paid call. The ports are published only
-  on this machine's loopback address, so that means programs on this machine.
+- **iter and the bridge sign with private keys** kept in
+  `learning_mcp/iterfly-keys`. The bridge serves only requests signed by
+  iter's key, and iter accepts only answers signed by the bridge's key, so a
+  program needs one of those files to cause a paid call or to feed iter an
+  answer. The files are readable by every account that can enter that
+  directory, and by anyone who can run `docker` commands. The accounts are
+  funded from a public development key of the F1R3FLY repository; that key
+  can spend the chain's test funds but cannot sign as iter or the bridge.
 - **The prompts and answers are stored in full on the chain,** in the docker
   volumes of this machine, and sent in full to OpenRouter. That includes
   every message from a chat channel and the output of every command iter

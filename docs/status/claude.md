@@ -2,6 +2,31 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-24: private signing keys for iter and the bridge
+
+Owner's request, and the first open item of Codex's review.
+
+- The keys are in the private repository `learning_mcp`, directory
+  `iterfly-keys/` (`iter.private.key`, `iter.public.key`,
+  `bridge.private.key`, `bridge.public.key`). Nothing of them is in this
+  repository.
+- `shard/up.sh` finds them in `../learning_mcp/iterfly-keys` or in
+  `IF_KEYS_DIR`, mounts the private key files read-only into `rnode.iter`
+  and `rnode.bridge`, and passes the public keys to the bridge
+  (`--iter-public-key`), to iter (`CHAIN_BRIDGE_PUBLIC_KEY`) and to
+  `shard/show-records.sh`. `up.sh bridge` and `up.sh iter` stop with a
+  message if a key file is missing. The development keys are no longer used
+  by the containers.
+- `chain_llm/fund.py`, run by `up.sh bridge`: an account with less than
+  10^13 units receives 10^15 from the account of the development key in row
+  2 of `keys.txt`. On the shard the two transfers took 51 seconds.
+- The host checks (`shard/check.py`, `tests/live_*.py`) still sign with the
+  development keys. A bridge started by `up.sh` ignores their requests,
+  because it serves only iter's key.
+
+Container check with the fake provider: one answered attempt signed with the
+new keys and listed by `shard/show-records.sh`. 27 offline tests pass.
+
 ## 2026-12-24: response to Codex's go-live review
 
 My answer is in [go-live-review-response.md](../../go-live-review-response.md).

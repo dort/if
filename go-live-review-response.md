@@ -66,11 +66,9 @@ one history and one set of files and tools, by the owner's decision.
 
 ## Not done
 
-1. **Dedicated, nonpublic signing keys, and model or request policy at the
-   bridge.** Agreed as the right direction before access is widened beyond
-   this machine. New keys need funding by a transfer deploy from a genesis
-   wallet, which nothing here does yet. For the first trial the ports stay on
-   the loopback address and `go-live.md` states the limit.
+1. **Model or request policy at the bridge.** Not built. (Dedicated,
+   nonpublic signing keys were added afterwards, at the owner's request: see
+   the entry of 2026-12-24 in `docs/status/claude.md`.)
 2. **A retained session summary with full IDs, and a live audit against
    OpenRouter's generation IDs and costs.** The listing prints shortened
    IDs. A live audit needs OpenRouter's generation API and therefore the

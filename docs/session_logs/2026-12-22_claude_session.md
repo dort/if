@@ -1403,3 +1403,106 @@ The live checks are still running and have printed nothing yet. I'll commit and 
 
 - *tool: Bash* Read live check results, then container check of changed scripts
 
+- *tool: Bash* Remove test containers and state; commit; push everything
+
+### Claude (2026-12-24 09:23:07)
+
+The checks passed and everything is pushed: my response as `4dfba90`, together with Codex's two commits (the review and the addendum), which had only been committed locally. `main` on `dort/if` is in sync.
+
+My response is in `go-live-review-response.md` in the repository root. Codex's findings were correct wherever I could check them.
+
+## Fixed in code
+
+- **The record listing hid conflicting responses.** A request with both an `answered` and an `unknown` response looked clean. `shard/show-records.sh` now prints every response and an `INCONSISTENT:` line for anything that does not pair up one to one.
+- **The bridge could miss a request.** If the node left a block height out of one read, the bridge moved past it for good. It now reads that height again.
+- **iter retried lasting errors back to back.** Each failure in a row now doubles the wait, from 1 second up to 12 minutes, and five answers in a row without a tool call count as a failure. This applies only while steps are failing, so it does not limit normal work.
+- **The bridge could serve a request sitting exactly at its starting height.** The starting height is now one block higher.
+
+The two secret-entry scripts now also print where the secret will be sent before asking for it, so a leftover test setting cannot silently redirect your key.
+
+## Changed in `go-live.md`
+
+- **Money can first be spent at step 5,** when the bridge reads the key, not when iter starts. There is a new check between steps 4 and 5 that no request is already waiting.
+- **The instruction to delete iter's saved request is gone.** Codex showed it can cause a second charge for one step.
+- **Stopping the bridge is the way to stop spending.** Stopping iter alone leaves the bridge able to answer a waiting request.
+- **Prices are a range,** $0.02 to $0.12 per million input tokens and $0.14 to $0.72 per million output tokens, depending on which provider OpenRouter picks. My earlier single figure was the cheapest provider.
+- **Codex's first-run task** is included as the thing to type first.
+- **Telegram:** following your addendum, the relay is unchanged. The text now says everyone shares one agent and replies go to the most recent chat.
+
+## Verification
+
+- **Offline tests:** 27 pass; the 4 new ones fail on the previous commit.
+- **Live checks on the shard:** both pass.
+- **Containers with the fake provider:** the new starting height, the empty listing before the key, and the destination printout all behaved as described.
+- **Untested:** the new retry wait in iter has no test.
+
+## Not done
+
+- **Private signing keys for iter and the bridge.** They still use the public development keys, which is acceptable only while the ports stay on this machine.
+- **A live audit against OpenRouter's own records.** It would need the key, so it would have to run inside the bridge container.
+- **Reading old records after the chain has grown for days.** Still untried.
+
+The shard is running with no test containers or volumes left, so the preflight in `go-live.md` should come up clean.
+
+---
+
+## User (2026-12-24 09:25:44)
+
+generate private signing keys for iter and the bridge, but don't commit them to the public repo -- instead drop them in learning_mcp (in a new subdir) and commit there (as that repo is private)
+
+- *tool: Bash* ls -d <path outside the project> <path outside the project> 2>/dev/null | grep -i -E "learn|mcp"; find <path outside the project> -maxdepth 4 -type d -iname "learning_mcp*" 2>/dev/null | head; V=/tmp/claude-1000/-home-ni-repos-iter-on-firefly
+
+- *tool: Bash* cd learning_mcp && git remote -v | sed 's#//[^@]*@#//#' && git status -sb | head -5 && git log --oneline -3 && ls && gh repo view --json visibility,nameWithOwner 2>&1 |
+
+- *tool: Bash* V=/tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/scratchpad/venv; sed -n 262,320p $V/lib/python3.14/site-packages/f1r3fly/crypto.py; grep -n "TRANSFER_PHLO_LIMIT\
+
+- *tool: Bash* Generate the two signing keys into the private repo
+
+- *tool: Bash* Write the funding step and try it on the shard
+
+- *tool: Bash* Wire the private keys into the start scripts and compose file
+
+- *tool: Bash* Container check with the private keys and fake provider
+
+- *tool: Bash* Clean up test containers; update documents; run offline tests
+
+- *tool: Bash* Commit the keys in the private learning_mcp repository
+
+### Claude (2026-12-24 09:30:48)
+
+The keys are generated and committed in the private repository `learning_mcp` as `a68e6cf`, and the deployment now signs with them. Nothing is pushed yet in either repository, and the matching changes in `if` are not committed.
+
+## The keys
+
+They are in `learning_mcp/iterfly-keys/`: a private and a public key file each for iter and the bridge, plus a README saying what each is for. I generated them with a script that wrote straight to the files, so the private keys were never printed in this session. No key material is in `if`.
+
+The private key files have mode 644 inside a directory with mode 700. The containers read them as unprivileged users with different user IDs, so the files must be readable; the directory keeps other accounts on this machine out. Git does not record the directory mode, so a fresh clone needs `chmod 700 iterfly-keys`.
+
+## What changed in `if`
+
+- **The containers use the new keys.** `shard/up.sh` looks for them in `../learning_mcp/iterfly-keys`, or in `IF_KEYS_DIR` if you set it, and mounts the private key files read-only. The bridge serves only requests signed by iter's key, and iter accepts only answers signed by the bridge's key.
+- **Missing keys stop the start.** `shard/up.sh bridge` and `shard/up.sh iter` exit with a message naming the missing file.
+- **The new accounts get funds automatically.** New keys have no balance on the chain, and every record is paid for by its signer. `shard/up.sh bridge` now transfers funds to both accounts from a development account if they have none. This adds about a minute the first time on a chain.
+- **`go-live.md`** has a new step 3 to check the key directory, and the section on guarantees is updated.
+
+The host test scripts still sign with the public development keys. A bridge started by `shard/up.sh` now ignores their requests.
+
+## Verification
+
+- **Funding on the shard:** both accounts received their transfer in 51 seconds.
+- **Containers with the fake provider:** one call signed with the new keys was answered and listed by `shard/show-records.sh`, and both containers mount their key from the private repository.
+- **Missing key directory:** the start script exits with the expected message.
+- **Offline tests:** 27 pass.
+
+The test containers and volumes are removed. Both accounts are already funded on the current chain, so your first `shard/up.sh bridge` will skip the transfer unless you reset the chain.
+
+Want me to commit and push the changes in `if` to `dort/if`, and push the key commit in `learning_mcp` to its private GitHub repository?
+
+---
+
+## User (2026-12-24 09:31:43)
+
+yes, commit and push both
+
+- *tool: Bash* Commit and push if; push the key commit in learning_mcp
+

@@ -11,8 +11,9 @@ set -e
 cd "$(dirname "$0")/upstream/docker"
 height=$(sed -n 's/^BRIDGE_START_HEIGHT=//p' .env)
 [ -n "$height" ] || { echo "The bridge has not been started on this chain yet: shard/up.sh bridge" >&2; exit 1; }
-# iter signs with row 2 of keys.txt ("public key,private key,address"); the bridge with the validator4 key.
+# The public keys of iter and the bridge, from the key directory that up.sh uses.
+keys="${IF_KEYS_DIR:-$(cd ../../../.. && pwd)/learning_mcp/iterfly-keys}"
 exec docker run --rm --network host --entrypoint python if-bridge -m chain_llm.show_records \
-    --iter-public-key "$(sed -n '2p' resources/keys.txt | cut -d, -f1)" \
-    --bridge-public-key "$(sed -n 's/^VALIDATOR4_PUBLIC_KEY=//p' .env)" \
+    --iter-public-key "$(cat "$keys/iter.public.key")" \
+    --bridge-public-key "$(cat "$keys/bridge.public.key")" \
     --start-height "$height" "$@"
