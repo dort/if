@@ -13,6 +13,8 @@
 #                        then enter the provider key with shard/enter-provider-key.sh
 #   shard/up.sh iter     build and start iter beside validator1 (the shard must be up);
 #                        then use its terminal interface with: docker attach rnode.iter
+#   shard/up.sh telegram build and start the relay between iter and a Telegram bot;
+#                        then enter the bot token with shard/enter-telegram-token.sh
 #   shard/up.sh down     stop everything, and keep the chain data, bridge state and iter's files
 #   shard/up.sh reset    stop everything and delete the chain data, bridge state and iter's files
 
@@ -78,6 +80,11 @@ case "$1" in
         docker build -q -f ../../iter.Dockerfile -t if-iter ../../.. 2>/dev/null
         $compose up -d iter
         echo "iter is running. Use it with: docker attach rnode.iter   (leave with Ctrl-p Ctrl-q)"
+        exit 0 ;;
+    telegram)
+        docker build -q -f ../../../chat_relay/Dockerfile -t if-telegram-relay ../../.. 2>/dev/null
+        $compose up -d telegram
+        echo "The relay is waiting for the bot token. Run shard/enter-telegram-token.sh in your own terminal."
         exit 0 ;;
 esac
 

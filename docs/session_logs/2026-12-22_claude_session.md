@@ -1196,3 +1196,53 @@ Want me to commit and push this batch to `dort/if`?
 
 yes, commit and push, then build the telegram relay container
 
+- *tool: Bash* Commit and push pacing, internet access and doc updates
+
+- *tool: Bash* cat iter/tools/send.py iter/channels/terminal.py; grep -n "def invoke_dynamic" -A32 iter/utils.py | cut -c1-180; grep -n -i "channel" iter/prompt.txt | cut -c1-300 | head -12; cat shard/iter.Dockerfil
+
+### Claude (2026-12-24 08:44:43)
+
+Building the relay now, without an allow list as you said: one container that holds the bot token in memory, plus a small iter channel that talks to it.
+
+- *tool: Bash* Write the Telegram relay, its image, iter channel and tests
+
+- *tool: Bash* Fix the relay's call signature and the test, rerun
+
+- *tool: Bash* Add relay service, start mode, token entry script
+
+- *tool: Bash* End-to-end container check with fake Telegram and fake provider
+
+- *tool: Bash* Continue the end-to-end container check
+
+- *tool: Bash* Remove test containers and state; time the channel with no relay; rerun checks
+
+- *tool: Bash* Document the Telegram relay in go-live.md and status file
+
+### Claude (2026-12-24 08:49:14)
+
+The relay is built and passed an end-to-end container check with a simulated Telegram; I'm waiting on the last regression run (about 6 minutes) before reporting in full.
+
+---
+
+## User (2026-12-24 08:50:55)
+
+commit and push when the checks pass
+
+- *tool: Bash* cut -c1-130 /tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/tasks/b2purkv5i.output
+
+### Claude (2026-12-24 08:50:58)
+
+The live iter check is still running (the cleanup, the timing of the channel with no relay, and the 23 offline tests have passed so far). I'll commit and push as soon as it finishes, provided it passes.
+
+---
+
+## User (2026-12-24 08:54:42)
+
+<task-notification>
+<task-id>b2purkv5i</task-id>
+<tool-use-id>toolu_01QPxKcSL1b76BZsYgaq2Gnj</tool-use-id>
+<output-file>/tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/tasks/b2purkv5i.output</output-file>
+<status>completed</status>
+<summary>Background command "Remove test containers and state; time the channel with no relay; rerun checks" completed (exit code 0)</summary>
+</task-notification>
+

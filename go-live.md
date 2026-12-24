@@ -12,6 +12,7 @@ OpenRouter key to either of them.
 | The shard | `rnode.bootstrap`, `rnode.validator1` to `3`, `rnode.deploy-queue1` to `3`, `rnode.readonly` | local docker | Five F1R3FLY nodes. `rnode.readonly` is the observer: it holds the chain and signs nothing. |
 | iter | `rnode.iter` | beside validator1 | The agent. It can reach validator1's deploy queue and the internet. It cannot reach validator2, the bridge or the other shard nodes, and it holds no OpenRouter key. |
 | The bridge | `rnode.bridge` | beside validator2 | The only program that talks to OpenRouter, and the only place the key exists. |
+| The Telegram relay (optional) | `iter-telegram` | beside iter | Passes messages between a Telegram bot and iter. The only place the bot token exists. |
 
 One model call (one *attempt*) goes like this:
 
@@ -116,6 +117,52 @@ docker attach rnode.iter
 - Type a message and press Enter to give iter a task.
 - **Leave the interface without stopping iter: Ctrl-p, then Ctrl-q.**
 - Ctrl-c stops iter. Start it again with `docker start rnode.iter`.
+
+## Optional: let people talk to iter through Telegram
+
+Do this before or after step 6; iter notices the relay within a second.
+
+**a. Create the bot.** In Telegram, open a chat with `@BotFather` (the
+account with the verified mark), send `/newbot`, and give a display name and
+a username that ends in `bot`. BotFather answers with a token. Treat the
+token like the OpenRouter key: no file, no chat with Claude or Codex, no
+command line.
+
+If the bot will be in a group and should see every message there, also send
+`/setprivacy` to BotFather, choose the bot, and choose Disable. Otherwise a
+bot in a group sees only commands, mentions of it and replies to it.
+
+**b. Start the relay and give it the token.**
+
+```sh
+shard/up.sh telegram
+shard/enter-telegram-token.sh
+docker logs iter-telegram
+```
+
+The last line must be `connected to Telegram as @<your bot's username>`. If
+it shows `HTTP 401 Unauthorized`, the token was wrong: the relay restarts by
+itself, so run `shard/enter-telegram-token.sh` again.
+
+**c. Write to the bot in Telegram.** iter receives the message as
+`[telegram] <sender>: <text>` and answers through the same chat.
+
+What to know about this channel:
+
+- **Anyone who finds the bot can give iter instructions,** and iter has a
+  shell and internet access. This was your decision; there is no allow list.
+- **Every message is stored on the chain and sent to OpenRouter,** with the
+  sender's Telegram username (or first name) and, for a group, the group's
+  title.
+- **Replies go to the chat that wrote most recently.** If two chats write at
+  nearly the same time, an answer meant for the first can land in the second.
+- Only text messages are passed on. Photos, files and voice messages are
+  ignored.
+- The token is lost when `iter-telegram` stops or restarts. Run
+  `shard/enter-telegram-token.sh` again. Messages written to the bot in the
+  meantime are delivered once the relay is back (Telegram keeps them for up
+  to 24 hours).
+- To switch the channel off: `docker stop iter-telegram`.
 
 ## What to expect
 
@@ -250,8 +297,10 @@ When you are finished for good, also revoke the key at OpenRouter.
   the fake provider used in tests. For the live run the independent source is
   OpenRouter's Activity page, which shows the number and time of requests but
   not their full content.
-- **The key exists only in the memory of `rnode.bridge`.** It is in no file
-  on disk, no environment variable, no image and no record. Any account on
+- **The key exists only in the memory of `rnode.bridge`,** and the Telegram
+  bot token only in the memory of `iter-telegram`. Neither is in a file on
+  disk, an environment variable, an image or a record, and neither is in
+  iter's container. Any account on
   this machine that can run `docker` commands could still read it from the
   running container. Claude and Codex run under your account and therefore
   could; neither has a step that does.
@@ -271,8 +320,10 @@ Tested, all with a fake provider and no real key: the full path from iter to
 the provider and back (host and containers), bridge restarts at each stage
 of a call, a lost answer, an HTTP error answer, a lost reply from the node to
 iter, two bridges on one state directory, what iter's container can and
-cannot reach, and the idle pause and wake-up on a typed message.
+cannot reach, the idle pause and wake-up on a typed message, and a message
+from a simulated Telegram through the relay to iter and back.
 
 Not tested: a call to the real OpenRouter service (this run is the first),
+the real Telegram service,
 stopping a validator during a call, and reading old records after the chain
 has grown for days.

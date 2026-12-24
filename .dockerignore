@@ -4,3 +4,4 @@
 !requirements.txt
 !shard/iter-entrypoint.sh
 !iter/**
+!chat_relay/*.py

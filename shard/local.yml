@@ -8,8 +8,9 @@
 #
 # It also adds the bridge, which runs beside validator2 and is the only
 # container that holds the provider API key, iter, which runs beside
-# validator1, and a fake provider for tests. None of them is started by
-# "up.sh"; see "up.sh bridge" and "up.sh iter".
+# validator1, a relay between iter and a Telegram bot, and a fake provider for
+# tests. None of them is started by "up.sh"; see "up.sh bridge", "up.sh iter"
+# and "up.sh telegram".
 services:
   boot:
     ports: !reset []
@@ -112,6 +113,27 @@ services:
       # gives 4 to 5 calls per hour while nobody is talking to iter.
       - SLOW_STEP_DELAY=${SLOW_STEP_DELAY:-720}
       - MAX_FAST_STEPS=${MAX_FAST_STEPS:-200}
+
+  # Relay between a Telegram bot and iter. The only container that holds the
+  # bot token, so the token cannot appear in iter's files, in a request
+  # record or in a prompt sent to the provider.
+  telegram:
+    image: if-telegram-relay
+    container_name: iter-telegram
+    # iter's network: iter reaches the relay here, and the relay reaches Telegram.
+    networks: [iter-only]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The token lives only in this memory-backed directory. It is written by
+    # shard/enter-telegram-token.sh after the container starts and is gone
+    # when the container stops.
+    tmpfs:
+      - /run/telegram-token:mode=0700,uid=10003,gid=10003,size=64k
+    command:
+      - --token-file=/run/telegram-token/token
+      - --api-url=${TELEGRAM_API_URL:-https://api.telegram.org}
 
   # For tests only. To use it, start the bridge with
   # PROVIDER_URL=http://fake-provider:8089/chat/completions

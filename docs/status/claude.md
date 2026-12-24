@@ -2,6 +2,30 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-24: Telegram relay container
+
+Owner's decisions: the bot token must not be readable by iter's model, and
+anyone may write to the bot (no allow list).
+
+- `chat_relay/telegram_relay.py`, image `if-telegram-relay`, container
+  `iter-telegram` on the network `iter-only`. It holds the bot token in a
+  memory-backed directory (entered with `shard/enter-telegram-token.sh`),
+  long-polls Telegram's `getUpdates`, keeps text messages in memory, and
+  serves iter over plain HTTP: `GET /receive`, `POST /send`. Replies go to
+  the chat of the most recent message. No state on disk.
+- `iter/channels/telegram.py` calls the relay. With no relay running,
+  `receive` returns nothing and reports no channel error.
+- `shard/up.sh telegram` builds and starts it.
+- `tests/test_telegram_relay.py`: 4 offline tests (messages passed on and
+  confirmed by offset, reply routing and splitting at 4096 characters, no
+  chat to answer, error messages without the token).
+
+Container check by hand with a simulated Telegram API, the fake provider and
+dummy secrets: a message arrived in iter as `[telegram] alice: please say hi`
+and is in the request record; iter's `send` reached the simulated Telegram as
+`sendMessage` to the right chat; the token appears neither in iter's
+container nor in any record. The real Telegram service has not been used.
+
 ## 2026-12-23: iter has internet access; idle pacing set
 
 Two decisions by the owner, both applied in `shard/local.yml`.
