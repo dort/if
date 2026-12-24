@@ -436,7 +436,9 @@ while True:
         if called_nop:
             new_burst, autonomous_steps = True, 0
             pending_event_append = slow_wait_for_input(experience, channel_errors)
-        elif autonomous_steps >= MAX_FAST_STEPS:
+        elif post_task_mode or autonomous_steps >= MAX_FAST_STEPS:
+            # Self-chosen work (no user task since the last nop) pauses after every step. Work on a user task
+            # pauses only after MAX_FAST_STEPS steps without new input.
             autonomous_steps = 0
             pending_event_append = slow_wait_for_input(experience, channel_errors)
         save_loop_state()

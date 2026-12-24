@@ -25,7 +25,7 @@ services:
     ports: !override
       - "127.0.0.1:40411:40401"
       - "127.0.0.1:40413:40403"
-    # Also on iter's network, so that iter can reach it and nothing else.
+    # Also on iter's network: the only shard service iter can reach.
     networks: [f1r3fly, iter-only]
   deploy-queue2:
     ports: !override
@@ -71,10 +71,13 @@ services:
   iter:
     image: if-iter
     container_name: rnode.iter
-    # iter's only network. It is internal: no route to the internet, and the
-    # only other container on it is validator1's deploy queue. iter and the
-    # shell commands its model asks it to run can therefore reach no model
-    # provider except through request records on the shard.
+    # iter's only network. It has a route to the internet (decided by the
+    # owner on 2026-12-23, for chat channels and for iter's own tools), and the
+    # only other container on it is validator1's deploy queue. iter cannot
+    # reach validator2, the bridge or the ports published on the host's
+    # loopback address. iter holds no provider key, so its own client can call
+    # the model only through request records on the shard; the network no
+    # longer prevents a shell command from contacting some other service.
     networks: [iter-only]
     depends_on: [deploy-queue1]
     # Not restarted automatically. iter exits on purpose when an attempt's
@@ -102,6 +105,13 @@ services:
       # The bridge signs with the validator4 development key; see the bridge service.
       - CHAIN_BRIDGE_PUBLIC_KEY=${VALIDATOR4_PUBLIC_KEY}
       - LLM_MODEL=${LLM_MODEL:-qwen/qwen4-35b-a3b}
+      # Pacing. iter pauses SLOW_STEP_DELAY seconds after the model calls nop,
+      # after every step of self-chosen work, and after MAX_FAST_STEPS steps on
+      # one user task. A pause ends within a second when a message arrives.
+      # With one call per pause plus about 50 s per call on the shard, 720 s
+      # gives 4 to 5 calls per hour while nobody is talking to iter.
+      - SLOW_STEP_DELAY=${SLOW_STEP_DELAY:-720}
+      - MAX_FAST_STEPS=${MAX_FAST_STEPS:-200}
 
   # For tests only. To use it, start the bridge with
   # PROVIDER_URL=http://fake-provider:8089/chat/completions
@@ -122,4 +132,3 @@ volumes:
 networks:
   iter-only:
     name: iter-only
-    internal: true

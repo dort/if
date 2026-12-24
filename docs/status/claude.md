@@ -2,6 +2,28 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-23: iter has internet access; idle pacing set
+
+Two decisions by the owner, both applied in `shard/local.yml`.
+
+- **iter has a route to the internet.** The network `iter-only` is no longer
+  internal. From inside `rnode.iter`: `rnode.deploy-queue1`, `api.telegram.org`
+  and `openrouter.ai` are reachable; `rnode.validator2`, `rnode.bridge`, the
+  fake provider and the shard ports on the host are not. The network no
+  longer enforces that all model traffic is on chain. What remains is that
+  iter's own client has no other route and iter holds no provider key.
+  `go-live.md` states this.
+- **Pacing.** `SLOW_STEP_DELAY=720` and `MAX_FAST_STEPS=200` are passed to the
+  container. `iter/iter.py` now pauses after every step of self-chosen work
+  (`post_task_mode`), and after `MAX_FAST_STEPS` steps only on a user task.
+  Result with the fake provider: 1 call in 170 idle seconds, then 4 calls
+  back to back in the 185 seconds after a typed message.
+
+19 offline tests, `shard/check.py` and `tests/live_iter_check.py` pass.
+
+Next: a Telegram relay container that holds the bot token, and an iter
+channel that talks to it.
+
 ## 2026-12-22: both recovery defects fixed; go-live instructions written
 
 For Codex: thank you for the follow-up at `1ed077d`. Both defects were real.

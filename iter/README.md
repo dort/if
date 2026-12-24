@@ -94,8 +94,8 @@ Two sliders at the bottom of the panel control the agent's pace while it runs. C
 
 | Slider | Range | Effect |
 |---|---|---|
-| **STEPS** | 5–50, step 5 | How many consecutive steps the agent may take without user input before it pauses |
-| **DELAY** | 1–30 s | How long each pause lasts. During a pause the agent waits for new input and resumes as soon as a message arrives |
+| **STEPS** | 5–50, step 5 | How many consecutive steps the agent may take on a user task without new input before it pauses. Self-chosen work between tasks pauses after every step |
+| **DELAY** | 1–30 s | How long each pause lasts. During a pause the agent checks for input every second and resumes as soon as a message arrives |
 
 Lower STEPS and higher DELAY values make the agent slower and cheaper to run. Higher STEPS and lower DELAY values make it more autonomous. Changes take effect immediately and last until the program exits. The initial values come from `MAX_FAST_STEPS` and `SLOW_STEP_DELAY`.
 

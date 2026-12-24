@@ -10,7 +10,7 @@ OpenRouter key to either of them.
 | Part | Container | Where | What it does |
 |---|---|---|---|
 | The shard | `rnode.bootstrap`, `rnode.validator1` to `3`, `rnode.deploy-queue1` to `3`, `rnode.readonly` | local docker | Five F1R3FLY nodes. `rnode.readonly` is the observer: it holds the chain and signs nothing. |
-| iter | `rnode.iter` | beside validator1 | The agent. Its only network connection is validator1's deploy queue. It has no route to the internet. |
+| iter | `rnode.iter` | beside validator1 | The agent. It can reach validator1's deploy queue and the internet. It cannot reach validator2, the bridge or the other shard nodes, and it holds no OpenRouter key. |
 | The bridge | `rnode.bridge` | beside validator2 | The only program that talks to OpenRouter, and the only place the key exists. |
 
 One model call (one *attempt*) goes like this:
@@ -36,8 +36,7 @@ in addition to the model's own time.
 git pull
 ```
 
-**2. Check that the shard is running.** It was started earlier today and has
-been left running.
+**2. Check that the shard is running.** It has been left running.
 
 ```sh
 docker ps --format '{{.Names}}  {{.Status}}' | grep rnode
@@ -45,7 +44,8 @@ docker ps --format '{{.Names}}  {{.Status}}' | grep rnode
 
 You should see the eight shard containers listed above, each `(healthy)`, and
 neither `rnode.bridge` nor `rnode.iter`. If the shard is not running, start it
-(about 2 seconds with the existing chain, 1 to 3 minutes for a new one):
+(about 2 seconds with the existing chain, 1 to 3 minutes for a new one).
+Running it when the shard is already up is harmless:
 
 ```sh
 shard/up.sh
@@ -71,8 +71,9 @@ deletes the current chain.
 
 The model is `qwen/qwen4-35b-a3b`. On 2026-12-22 OpenRouter listed it with
 tool support at $0.02 per million input tokens and $0.15 per million output
-tokens. The shard limits iter to roughly 70 calls per hour, so a limit of a
-few dollars covers many hours.
+tokens. The shard limits iter to roughly 70 calls per hour while it works on
+a task, and iter makes 4 to 5 calls per hour while nobody is talking to it,
+so a limit of a few dollars covers many days.
 
 ## Go live
 
@@ -119,15 +120,43 @@ docker attach rnode.iter
 ## What to expect
 
 - **iter calls the model as soon as it starts, before you type anything, and
-  keeps calling while idle.** This is how iter works. `docker stop rnode.iter`
-  stops the calls. The STEPS and DELAY controls in its interface slow them.
+  keeps calling at a low rate while idle** (see "How often iter calls the
+  model"). `docker stop rnode.iter` stops the calls.
 - The first answer appears one to two minutes after step 6.
 - In a second terminal, `docker logs -f rnode.bridge` prints one line per
   answered call: `answered request <ID> with deploy <ID>`.
-- iter cannot reach the internet. A shell command that iter runs and that
-  needs the network (for example `pip install` or `curl`) fails. This is
-  deliberate: with internet access iter could reach a model provider directly
-  and that traffic would not be on chain.
+- iter can reach the internet, so shell commands that need the network work.
+  Its container's file system is read-only except for `/work` and `/tmp`, so
+  `pip install` needs `--target` under `/work`.
+
+## How often iter calls the model
+
+Every step iter takes is one model call. iter pauses in three situations, and
+a pause ends within a second when a message arrives:
+
+| Situation | Pause |
+|---|---|
+| The model says it has nothing to do (it calls its `nop` tool) | `SLOW_STEP_DELAY` seconds |
+| iter is doing work it chose itself, with no task from you since its last `nop` | `SLOW_STEP_DELAY` seconds after every step |
+| iter is working on a task you gave it | none, until `MAX_FAST_STEPS` steps have passed without a new message; then one pause of `SLOW_STEP_DELAY` seconds |
+
+The container starts with `SLOW_STEP_DELAY=720` and `MAX_FAST_STEPS=200`.
+With about 50 seconds per call on the shard, that gives:
+
+- **Idle:** one call every 13 minutes, which is 4 to 5 per hour.
+- **A message arrives:** iter starts on it within a second, unless an idle
+  call is in progress, in which case it starts when that call ends (at most
+  about a minute). The answer then takes one call, about a minute.
+- **A long task:** calls run back to back, about 70 per hour, until the model
+  calls `nop`. After 200 steps (about 3 hours) without a new message iter
+  pauses once for 12 minutes and then continues.
+
+To use other values, add lines such as `SLOW_STEP_DELAY=300` to
+`shard/upstream/docker/.env` and run `shard/up.sh iter` again.
+
+Do not touch the STEPS and DELAY sliders in iter's interface. They only go up
+to 50 steps and 30 seconds, and moving one replaces the value above with a
+value in that range until iter is restarted.
 
 ## 7. Confirm that the calls are on chain
 
@@ -204,10 +233,16 @@ When you are finished for good, also revoke the key at OpenRouter.
 
 ## What this does and does not guarantee
 
-- **Every request iter makes is on chain before OpenRouter sees it,** and iter
-  acts only on answers read from the chain. This follows from the network
-  layout (iter reaches nothing but validator1) and from the bridge reading
-  only finalized records.
+- **Every request iter's own client makes is on chain before OpenRouter sees
+  it,** and iter acts only on answers read from the chain. iter's code has no
+  other way to call a model, the bridge reads only finalized records, and
+  the OpenRouter key is not in iter's container.
+- **The network no longer enforces this.** iter has internet access and a
+  shell tool. If its model decided to run a command that contacts some other
+  model service (a free one, or one whose key someone gave it in a message),
+  that traffic would not be on chain. The command itself and its output
+  would be, because every tool call and result is part of the next request
+  record.
 - **The response record is what the bridge says OpenRouter returned.** The
   chain proves who signed a record and that it was not changed afterwards. It
   does not prove that the bridge reported truthfully. The automated audit
@@ -225,15 +260,18 @@ When you are finished for good, also revoke the key at OpenRouter.
   sign a request as iter and cause a paid call. The ports are published only
   on this machine's loopback address, so that means programs on this machine.
 - **The prompts and answers are stored in full on the chain,** in the docker
-  volumes of this machine. Do not give iter anything you would not store
-  there.
+  volumes of this machine, and sent in full to OpenRouter. That includes
+  every message from a chat channel and the output of every command iter
+  runs. Do not give iter anything you would not store there, and keep
+  secrets out of files iter can read.
 
 ## What has been tested, and what has not
 
 Tested, all with a fake provider and no real key: the full path from iter to
 the provider and back (host and containers), bridge restarts at each stage
 of a call, a lost answer, an HTTP error answer, a lost reply from the node to
-iter, two bridges on one state directory, and iter's network isolation.
+iter, two bridges on one state directory, what iter's container can and
+cannot reach, and the idle pause and wake-up on a typed message.
 
 Not tested: a call to the real OpenRouter service (this run is the first),
 stopping a validator during a call, and reading old records after the chain
