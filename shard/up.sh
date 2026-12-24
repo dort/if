@@ -45,6 +45,14 @@ cd upstream/docker
 [ -e .env ] || cp .env.example .env
 compose="docker compose -f shard.yml -f ../../local.yml"
 
+# The nodes must keep every block. Upstream's configuration deletes the body of
+# a finalized block once it lies about 335 blocks below the newest ones (about
+# half an hour), and with it the request and response records it holds.
+# local.yml mounts this copy, with that deletion switched off, into every node.
+sed 's/enable-block-store-gc = true/enable-block-store-gc = false/' conf/default.conf > conf/keep-all-blocks.conf
+grep -q 'enable-block-store-gc = false' conf/keep-all-blocks.conf ||
+    { echo "conf/default.conf has no line 'enable-block-store-gc = true' to switch off." >&2; exit 1; }
+
 # Read by local.yml. The public keys are empty until the key files exist;
 # "bridge" and "iter" below refuse to start without them.
 export KEYS_DIR="${IF_KEYS_DIR:-$(cd ../../../.. && pwd)/learning_mcp/iterfly-keys}"

@@ -6,6 +6,9 @@
 #   deploy-queue2 (validator2): gRPC 40421, HTTP 40423   the bridge submits responses
 #   readonly (observer):        gRPC 40451, HTTP 40453   audit reads
 #
+# Every node reads conf/keep-all-blocks.conf, which up.sh derives from
+# upstream's conf/default.conf with the deletion of old blocks switched off.
+#
 # It also adds the bridge, which runs beside validator2 and is the only
 # container that holds the provider API key, iter, which runs beside
 # validator1, a relay between iter and a Telegram bot, and a fake provider for
@@ -14,12 +17,20 @@
 services:
   boot:
     ports: !reset []
+    volumes:
+      - ./conf/keep-all-blocks.conf:/var/lib/rnode/rnode.conf
   validator1:
     ports: !reset []
+    volumes:
+      - ./conf/keep-all-blocks.conf:/var/lib/rnode/rnode.conf
   validator2:
     ports: !reset []
+    volumes:
+      - ./conf/keep-all-blocks.conf:/var/lib/rnode/rnode.conf
   validator3:
     ports: !reset []
+    volumes:
+      - ./conf/keep-all-blocks.conf:/var/lib/rnode/rnode.conf
   deploy-queue3:
     ports: !reset []
   deploy-queue1:
@@ -36,6 +47,8 @@ services:
     ports: !override
       - "127.0.0.1:40451:40401"
       - "127.0.0.1:40453:40403"
+    volumes:
+      - ./conf/keep-all-blocks.conf:/var/lib/rnode/rnode.conf
 
   bridge:
     image: if-bridge

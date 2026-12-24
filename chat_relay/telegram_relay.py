@@ -11,8 +11,9 @@ relay over plain HTTP on the network the two containers share
     POST /send      the body is the text to post; it goes to the chat the most
                     recent message came from
 
-Anyone who writes to the bot is passed on to iter. Only text messages are
-passed on. Nothing is stored on disk: messages that iter has not fetched are
+Anyone who writes to the bot is passed on to iter: private chats, groups the
+bot is a member of, and channels in which the bot is an administrator. Only
+text messages are passed on. Nothing is stored on disk: messages that iter has not fetched are
 lost when the relay stops.
 
 Usage:
@@ -62,15 +63,17 @@ class Relay:
     def fetch(self):
         """Asks Telegram once for new messages and adds the text messages to the inbox."""
         updates = self.call("getUpdates", LONG_POLL_SECONDS + 10, offset=self.next_update,
-                            timeout=LONG_POLL_SECONDS, allowed_updates=["message"])
+                            timeout=LONG_POLL_SECONDS, allowed_updates=["message", "channel_post"])
         for update in updates:
             self.next_update = update["update_id"] + 1
-            message = update.get("message") or {}
+            # Telegram reports a post in a channel as "channel_post", everything else as "message".
+            message = update.get("message") or update.get("channel_post") or {}
             if not message.get("text"):
                 continue
+            # A channel post has no sender; it carries the author's signature if the channel shows signatures.
             sender = message.get("from") or {}
-            name = sender.get("username") or sender.get("first_name") or "unknown"
-            title = message["chat"].get("title")  # groups have a title; a private chat has none
+            name = sender.get("username") or sender.get("first_name") or message.get("author_signature") or "unknown"
+            title = message["chat"].get("title")  # groups and channels have a title; a private chat has none
             with self.lock:
                 self.inbox.append(f"{name}{' in ' + title if title else ''}: {message['text']}")
                 self.reply_chat = message["chat"]["id"]

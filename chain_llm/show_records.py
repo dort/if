@@ -74,6 +74,9 @@ def main():
                                 f"which is not among the finalized requests read")
     print(f"{len(requests)} request records, {unanswered} without a response record, "
           f"read from block {arguments.start_height} through block {found_through}")
+    if found_through < observer.show_blocks(1)[0].blockNumber - 5:
+        print(f"INCOMPLETE: the node returned no block at height {reader.next_height}. Blocks it has deleted "
+              f"cannot be listed, so records at or below that height are missing from this listing.")
     for problem in problems:
         print("INCONSISTENT: " + problem)
     return 1 if problems else 0

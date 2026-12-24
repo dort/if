@@ -9,8 +9,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
+import grpc
 from f1r3fly.client import DeploySubmissionUnknown
 from f1r3fly.crypto import PrivateKey
 
@@ -91,6 +92,64 @@ class SharedStateDirectoryTests(unittest.TestCase):
             restarted = bridge.Bridge(options)  # with the first one gone, a restart takes over and settles the call
             self.addCleanup(restarted.lock.close)
             self.assertEqual(json.loads(call_file.read_text())["state"], "unknown")
+
+
+class NodeOutageTests(unittest.TestCase):
+    """The bridge's node stops answering for a moment, for example while it restarts.
+    The bridge must keep running, because the provider key exists only in its memory."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        state = Path(work.name)
+        key = PrivateKey.generate()
+        (state / "signing.key").write_text(key.to_hex())
+        self.signer = key.get_public_key().to_hex()
+        self.observer = Observer()
+        self.observer.add(1, "01", "iter", records.request_record("test-session", 1, b"{}"))
+        self.node = Mock(wraps=self.observer)
+        self.node.resolve_deploy_phlo = Mock(return_value=(1, 100000))
+        self.node.send_deploy = Mock(side_effect=self.publish)
+        self.enterContext(patch.object(records, "connect", return_value=self.node))
+        reply = MagicMock(status=200)
+        reply.__enter__.return_value.status = 200
+        reply.__enter__.return_value.read.return_value = b"{}"
+        self.provider = self.enterContext(patch("urllib.request.urlopen", return_value=reply))
+        options = SimpleNamespace(state_dir=state, signing_key_file=state / "signing.key", iter_public_key="iter",
+                                  provider_url="http://fake/chat/completions", provider_key_file=None,
+                                  send_attempt_headers=False, start_height=1, node_grpc_address="unused:40421")
+        self.bridge = bridge.Bridge(options)
+        self.addCleanup(self.bridge.lock.close)
+
+    def publish(self, deploy):
+        record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.observer.add(2, deploy.sig.hex(), deploy.deployer.hex(), record)
+
+    def run_passes(self, count):
+        with patch.object(bridge.time, "sleep", side_effect=[None] * (count - 1) + [SystemExit]), \
+                self.assertRaises(SystemExit), patch.object(sys, "stderr"):
+            self.bridge.run()
+
+    def responses(self):
+        return [block.deploys[0].sig for block in self.observer.blocks.values() if block.deploys[0].deployer == self.signer]
+
+    def test_failed_read_is_repeated_and_the_request_is_served_once(self):
+        self.node.get_blocks_by_heights = Mock(side_effect=[grpc.RpcError(), *[self.observer.get_blocks_by_heights(1, 1)] * 2])
+        self.run_passes(3)
+        self.assertEqual(self.provider.call_count, 1)
+        self.assertEqual(len(self.responses()), 1)
+
+    def test_failed_submission_resends_the_saved_answer(self):
+        def fail_once(deploy):
+            if self.node.send_deploy.call_count == 1:
+                raise DeploySubmissionUnknown("01", "node restarting")
+            self.publish(deploy)
+        self.node.send_deploy.side_effect = fail_once
+        self.run_passes(2)
+        first, second = self.node.send_deploy.call_args_list
+        self.assertEqual(first.args[0].SerializeToString(), second.args[0].SerializeToString())
+        self.assertEqual(self.provider.call_count, 1)
+        self.assertEqual(len(self.responses()), 1)
 
 
 if __name__ == "__main__":

@@ -29,7 +29,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from f1r3fly.client import DeployAdmissionRefused
+import grpc
+from f1r3fly.client import DeployAdmissionRefused, F1r3flyClientException
 from f1r3fly.crypto import PrivateKey
 
 from chain_llm import records
@@ -113,31 +114,48 @@ class Bridge:
                 call["state"] = "unknown"
                 write_durably(path, json.dumps(call).encode())
 
+        self.start_height = arguments.start_height
+        self.chain = self.reader_from_saved_height()
+
+    def reader_from_saved_height(self):
         height_file = self.state / "next_height"
         if height_file.exists():
-            from_height = max(arguments.start_height, int(height_file.read_text()) - RESCAN_OVERLAP_BLOCKS)
+            from_height = max(self.start_height, int(height_file.read_text()) - RESCAN_OVERLAP_BLOCKS)
         else:
-            from_height = arguments.start_height
-        self.chain = records.FinalizedRecords(self.client, [self.iter_public_key, self.public_key], from_height)
+            from_height = self.start_height
+        return records.FinalizedRecords(self.client, [self.iter_public_key, self.public_key], from_height)
 
     def run(self):
         while True:
-            # Read every record up to the newest block before answering anything,
-            # so that a request whose response is already on chain is not answered twice.
-            for deploy_id, signer, record in self.chain.poll():
-                if signer == self.public_key and record.get("kind") == "response":
-                    self.answered.add(record.get("request"))
-                elif signer == self.iter_public_key and record.get("kind") == "request":
-                    if well_formed(record):
-                        self.requests[deploy_id] = record
-                    else:
-                        print(f"ignoring malformed request record in deploy {deploy_id[:16]}", file=sys.stderr)
-            for deploy_id in [d for d in self.requests if d not in self.answered]:
-                self.answer(deploy_id, self.requests[deploy_id])
-            for deploy_id in self.answered:
-                self.requests.pop(deploy_id, None)
-            write_durably(self.state / "next_height", str(self.chain.next_height).encode())
+            try:
+                self.serve_new_records()
+            except (grpc.RpcError, F1r3flyClientException, TimeoutError) as error:
+                # The node did not answer or did not finalize in time, for example
+                # while it restarts. Exiting would lose the provider key, which is
+                # held only in memory. A read that failed part-way may have dropped
+                # records, so reading starts again from the saved height; requests
+                # and saved answers are recognised by their deploy ID.
+                print(f"node request failed ({type(error).__name__}); reading again from the saved height",
+                      file=sys.stderr, flush=True)
+                self.chain = self.reader_from_saved_height()
             time.sleep(POLL_SECONDS)
+
+    def serve_new_records(self):
+        # Read every record up to the newest block before answering anything,
+        # so that a request whose response is already on chain is not answered twice.
+        for deploy_id, signer, record in self.chain.poll():
+            if signer == self.public_key and record.get("kind") == "response":
+                self.answered.add(record.get("request"))
+            elif signer == self.iter_public_key and record.get("kind") == "request":
+                if well_formed(record):
+                    self.requests[deploy_id] = record
+                else:
+                    print(f"ignoring malformed request record in deploy {deploy_id[:16]}", file=sys.stderr)
+        for deploy_id in [d for d in self.requests if d not in self.answered]:
+            self.answer(deploy_id, self.requests[deploy_id])
+        for deploy_id in self.answered:
+            self.requests.pop(deploy_id, None)
+        write_durably(self.state / "next_height", str(self.chain.next_height).encode())
 
     def answer(self, request_deploy_id, request):
         reply_file = self.state / "replies" / request_deploy_id

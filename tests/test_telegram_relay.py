@@ -45,6 +45,16 @@ class RelayTests(unittest.TestCase):
         self.relay.fetch()
         self.assertEqual(self.requests[1][1]["offset"], 10)  # tells Telegram that updates up to 9 arrived
 
+    def test_channel_posts_are_passed_on(self):
+        signed = {"update_id": 3, "channel_post": {"chat": {"id": -100, "title": "News"}, "author_signature": "Carol", "text": "hello"}}
+        unsigned = {"update_id": 4, "channel_post": {"chat": {"id": -100, "title": "News"}, "text": "again"}}
+        self.results = [[signed, unsigned]]
+        self.relay.fetch()
+        self.assertEqual(self.requests[0][1]["allowed_updates"], ["message", "channel_post"])
+        self.assertEqual(self.relay.take(), ["Carol in News: hello", "unknown in News: again"])
+        self.relay.send("answer")
+        self.assertEqual(self.requests[-1], ("sendMessage", {"chat_id": -100, "text": "answer"}))
+
     def test_reply_goes_to_the_latest_chat_in_pieces_of_4096_characters(self):
         self.results = [[update(1, 11, "first"), update(2, 22, "second")]]
         self.relay.fetch()
