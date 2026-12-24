@@ -88,7 +88,8 @@ class SharedStateDirectoryTests(unittest.TestCase):
                 bridge.Bridge(options)
             self.assertEqual(call_file.read_text(), in_progress)
             first.lock.close()
-            bridge.Bridge(options)  # with the first one gone, a restart takes over and settles the call
+            restarted = bridge.Bridge(options)  # with the first one gone, a restart takes over and settles the call
+            self.addCleanup(restarted.lock.close)
             self.assertEqual(json.loads(call_file.read_text())["state"], "unknown")
 
 

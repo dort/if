@@ -11,6 +11,11 @@
 
 set -e
 
+# Show where the bridge will send the key, as the running container was started.
+echo "The bridge will send this key to:" >&2
+docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' rnode.bridge | sed -n 's/^--provider-url=/    /p' >&2
+echo "Press Ctrl-c now if that is not https://openrouter.ai/api/v1/chat/completions" >&2
+
 if [ -t 0 ]; then
     printf 'Paste the provider API key and press Enter (it will not be shown): ' >&2
     stty -echo

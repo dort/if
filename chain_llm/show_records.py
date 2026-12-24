@@ -2,7 +2,10 @@
 
 Each line is one attempt, which is one call to the model provider: the request
 record signed by iter and the response record signed by the bridge that names
-that request's deploy ID. Only finalized records are shown.
+that request's deploy ID. Only finalized records are shown. Lines that start
+with INCONSISTENT report records that do not pair up one to one (two responses
+to one request, a response to an unknown request, a repeated attempt number);
+the exit status is then 1.
 
 Usage:
     python -m chain_llm.show_records --iter-public-key HEX --bridge-public-key HEX \
@@ -10,6 +13,7 @@ Usage:
 """
 import argparse
 import base64
+import sys
 
 from chain_llm import records
 
@@ -25,33 +29,54 @@ def main():
     arguments = parser.parse_args()
 
     observer = records.connect(arguments.observer_grpc_address)
-    found = records.FinalizedRecords(observer, [arguments.iter_public_key, arguments.bridge_public_key],
-                                     arguments.start_height).poll()
-    responses = {record.get("request"): (deploy_id, record) for deploy_id, signer, record in found
-                 if signer == arguments.bridge_public_key and record.get("kind") == "response"}
+    reader = records.FinalizedRecords(observer, [arguments.iter_public_key, arguments.bridge_public_key],
+                                      arguments.start_height)
+    found = reader.poll()
+    # Below next_height every block was read and none held a deploy still waiting for finalization.
+    found_through = reader.next_height - 1
+    responses = {}  # request deploy ID -> [(response deploy ID, record)]; more than one is a conflict
+    for deploy_id, signer, record in found:
+        if signer == arguments.bridge_public_key and record.get("kind") == "response":
+            responses.setdefault(record.get("request"), []).append((deploy_id, record))
     requests = [(deploy_id, record) for deploy_id, signer, record in found
                 if signer == arguments.iter_public_key and record.get("kind") == "request"
                 and arguments.session in (None, record.get("session"))]
-    unanswered = 0
+    unanswered, problems, attempts = 0, [], {}
     for deploy_id, request in sorted(requests, key=lambda item: (str(item[1].get("session")), item[1].get("attempt", 0))):
         request_body = base64.b64decode(request.get("body", ""))
         line = (f"session {request.get('session')} attempt {request.get('attempt')}: "
                 f"request {deploy_id[:16]} ({len(request_body)} bytes)")
-        response_deploy_id, response = responses.get(deploy_id, (None, None))
-        if response is None:
+        attempt = (request.get("session"), request.get("attempt"))
+        if attempt in attempts:
+            problems.append(f"requests {attempts[attempt][:16]} and {deploy_id[:16]} carry the same session and attempt")
+        attempts[attempt] = deploy_id
+        answers = responses.pop(deploy_id, [])
+        if not answers:
             unanswered += 1
             print(line + ", no response record")
-        else:
+        if len(answers) > 1:
+            problems.append(f"request {deploy_id[:16]} has {len(answers)} response records")
+        for response_deploy_id, response in answers:
             response_body = base64.b64decode(response.get("body", ""))
             print(line + f", response {response_deploy_id[:16]} outcome {response.get('outcome')} "
                          f"HTTP {response.get('status')} ({len(response_body)} bytes)")
+            if (response.get("session"), response.get("attempt")) != attempt:
+                problems.append(f"response {response_deploy_id[:16]} names a different session or attempt than its request")
         if arguments.bodies:
             print("  request body:  " + request_body.decode("utf-8", "replace"))
-            if response is not None:
-                print("  response body: " + response_body.decode("utf-8", "replace"))
+            for _, response in answers:
+                print("  response body: " + base64.b64decode(response.get("body", "")).decode("utf-8", "replace"))
+    if arguments.session is None:
+        # With --session, responses to other sessions' requests are expected to be left over.
+        for request_deploy_id, answers in responses.items():
+            for response_deploy_id, _ in answers:
+                problems.append(f"response {response_deploy_id[:16]} answers request {str(request_deploy_id)[:16]}, "
+                                f"which is not among the finalized requests read")
     print(f"{len(requests)} request records, {unanswered} without a response record, "
-          f"read from block {arguments.start_height} upward")
-
+          f"read from block {arguments.start_height} through block {found_through}")
+    for problem in problems:
+        print("INCONSISTENT: " + problem)
+    return 1 if problems else 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

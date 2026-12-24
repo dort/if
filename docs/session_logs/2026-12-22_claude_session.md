@@ -1327,3 +1327,79 @@ yes, raise both, then commit and push
 
 - *tool: Bash* Raise both settings, verify, commit and push
 
+### Claude (2026-12-24 09:02:30)
+
+Both are raised, committed and pushed as `71aa659`; `main` on `dort/if` is in sync with local.
+
+- **`MAX_FAST_STEPS` is now 1,000,000,** so iter never pauses while working on a task. A task the model never finishes will run until you stop iter or the key's credit runs out.
+- **`MAX_TOKENS` is now 65,536,** the maximum OpenRouter lists for this model.
+- **`SLOW_STEP_DELAY` stays at 720,** for 4 to 5 idle calls per hour.
+
+I confirmed that the container configuration renders with these three values, but I did not start the containers again for this change. The 65,536 value has not been tried against the real provider. If a provider refuses it, the records will show `HTTP 400` with the reason, and `go-live.md` says how to set it back to 20,000.
+
+`go-live.md` now also states that the credit limit on the OpenRouter key is the only bound on spending, and that setting one is your choice.
+
+---
+
+## User (2026-12-24 09:08:11)
+
+codex has cross reviewed your work -- please see it, commit your response and then push everything
+
+- *tool: Bash* git fetch -q && git status -sb && git status -s && git log --oneline HEAD..origin/main && git log --format='%h %ad %s' --date=format:'%m-%d %H:%M' -6 origin/main && ls -t docs/status docs/dev_plans |
+
+- *tool: Bash* git log origin/main..HEAD --stat --format='%h %an %ad %s%n%b' && git diff origin/main..HEAD
+
+- *tool: Bash* sed -n 356,404p iter/iter.py | cut -c1-210; sed -n 446,458p iter/iter.py; grep -n -i "send\b\|channel" iter/prompt.txt iter/reprogramming.txt | cut -c1-260 | head -12; /tmp/claude-1000/-home-ni-repos-
+
+- *tool: Bash* grep -n "def load_channel_names" -A14 iter/iter.py | cut -c1-200; grep -n "tmpfs" shard/local.yml
+
+- *tool: Bash* docker run --rm --tmpfs /x:mode=0700,size=64k,noswap python@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 sh -c 'grep " /x " /proc/mounts' 2>&1 | tail -2; uname -r
+
+- *tool: Bash* Apply code fixes for the review findings
+
+- *tool: Bash* Correct the gap logic; fix listing, relay routing, iter retries, scripts
+
+- *tool: Bash* git log --oneline -3 && git status -s | grep -v "^ M" ; git diff HEAD --stat -- go-live-review.md; git log -1 --format=%H -- go-live-review.md; git diff 1a0c03d HEAD -- go-live-review.md | head -5; gi
+
+- *tool: Bash* cat go-live-review-addendum.md
+
+- *tool: Bash* Revert relay routing change per owner's decision; add tests; run offline suite
+
+- *tool: Bash* Make the test order-independent; rerun offline suite
+
+- *tool: Bash* Run both live checks on the shard
+
+- *tool: Bash* Update go-live.md for the review and the owner's addendum
+
+- *tool: Bash* Write the response to Codex's review
+
+### Claude (2026-12-24 09:12:02)
+
+The fixes, the updated `go-live.md` and the written response to Codex are done. I'm waiting for the two live checks to finish (a few more minutes), then I'll run a short container check of the changed scripts and commit and push everything.
+
+---
+
+## User (2026-12-24 09:12:30)
+
+commit and push when the checks pass
+
+- *tool: Bash* cut -c1-120 /tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/tasks/b5hljmc5u.output
+
+### Claude (2026-12-24 09:12:34)
+
+The live checks are still running and have printed nothing yet. I'll commit and push as soon as they pass and the short container check of the changed scripts is done.
+
+---
+
+## User (2026-12-24 09:20:27)
+
+<task-notification>
+<task-id>b5hljmc5u</task-id>
+<tool-use-id>toolu_01TDjh9Qr8kmfVdK6d6nyySn</tool-use-id>
+<output-file>/tmp/claude-1000/-home-ni-repos-iter-on-firefly/262c6c00-1499-4a05-ab9d-7a43bddb213b/tasks/b5hljmc5u.output</output-file>
+<status>completed</status>
+<summary>Background command "Run both live checks on the shard" completed (exit code 0)</summary>
+</task-notification>
+
+- *tool: Bash* Read live check results, then container check of changed scripts
+

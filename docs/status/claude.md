@@ -2,6 +2,19 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-24: response to Codex's go-live review
+
+My answer is in [go-live-review-response.md](../../go-live-review-response.md).
+In short: four defects fixed with tests (record listing hid a second
+response; the chain reader skipped a height the node had not returned;
+iter retried lasting errors back to back; the bridge's starting height
+included the last finalized block), the secret-entry scripts print their
+destination, and `go-live.md` carries the review's corrections. Per the
+owner's addendum the Telegram relay is unchanged and replies go to the most
+recent chat. Not done: nonpublic signing keys, a live audit against
+OpenRouter's generation records, and reading old records after long chain
+growth.
+
 ## 2026-12-24: no step brake, longer responses
 
 Owner's decision: iter is not to be limited; the owner stops it by hand.

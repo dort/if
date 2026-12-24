@@ -51,14 +51,16 @@ case "$1" in
         exit 0 ;;
     bridge)
         # The bridge never serves request records below BRIDGE_START_HEIGHT. It is
-        # set once per chain, to the last finalized block when the bridge is first
-        # started, so that requests left on chain by earlier experiments are not
-        # sent to the provider. Later starts keep the value.
+        # set once per chain, to the height above the last finalized block when
+        # the bridge is first started, so that requests left on chain by earlier
+        # experiments are not sent to the provider. A request that was submitted
+        # earlier and is finalized later still lies above it: check with
+        # shard/show-records.sh before entering the key. Later starts keep the value.
         if ! grep -q '^BRIDGE_START_HEIGHT=' .env; then
             height=$(curl -fsS http://127.0.0.1:40453/api/last-finalized-block |
                      sed -n 's/.*"blockNumber":\([0-9]*\).*/\1/p')
             [ -n "$height" ] || { echo "Could not read the last finalized block from the observer." >&2; exit 1; }
-            printf '\nBRIDGE_START_HEIGHT=%s\n' "$height" >> .env
+            printf '\nBRIDGE_START_HEIGHT=%s\n' "$((height + 1))" >> .env
         fi
         sed -n 's/^VALIDATOR4_PRIVATE_KEY=//p' .env > bridge_signing.key
         chmod 644 bridge_signing.key

@@ -138,13 +138,21 @@ class FinalizedRecords:
         tip = self.client.show_blocks(1)[0].blockNumber
         lowest_unsettled = None
         for start in range(self.next_height, tip + 1, _SCAN_CHUNK_BLOCKS):
-            for light in self.client.get_blocks_by_heights(start, min(start + _SCAN_CHUNK_BLOCKS - 1, tip)):
+            end = min(start + _SCAN_CHUNK_BLOCKS - 1, tip)
+            # Every height up to the tip holds at least one block. A height the
+            # node returned no block for was read incompletely and is read again.
+            returned, pending = set(), set()
+            for light in self.client.get_blocks_by_heights(start, end):
+                returned.add(light.blockNumber)
                 if light.blockHash in self._settled_blocks:
                     continue
                 if self._read_block(light.blockHash, found):
                     self._settled_blocks.add(light.blockHash)
-                elif lowest_unsettled is None or light.blockNumber < lowest_unsettled:
-                    lowest_unsettled = light.blockNumber
+                else:
+                    pending.add(light.blockNumber)
+            unsettled = (set(range(start, end + 1)) - returned) | pending
+            if unsettled and lowest_unsettled is None:
+                lowest_unsettled = min(unsettled)
         self.next_height = tip + 1 if lowest_unsettled is None else lowest_unsettled
         return found
 

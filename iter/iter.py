@@ -28,6 +28,7 @@ RETAIN_EXPERIENCE_SIZE = int(os.getenv("RETAIN_EXPERIENCE_SIZE", "30"))
 MAX_FAST_STEPS = int(os.getenv("MAX_FAST_STEPS", "20"))
 SLOW_STEP_DELAY = int(os.getenv("SLOW_STEP_DELAY", "1"))
 ERROR_RECOVERY_TIME = float(os.getenv("ERROR_RECOVERY_TIME", "1"))
+MAX_ANSWERS_WITHOUT_TOOL_CALL = 5  # in one step; then the step fails and is retried after the error wait
 RETURN_VALUE_PRESERVE = int(os.getenv("RETURN_VALUE_PRESERVE", str(MAX_TOOL_OUTPUT_CHARS + 100)))  # + room for the "Step ...: " prefix and " [TRUNCATED]": nothing gets cut
 RETURN_VALUE_PRESERVE_MESSAGES = int(os.getenv("RETURN_VALUE_PRESERVE_MESSAGES", "10"))
 IMAGE_PRESERVE_MESSAGES = int(os.getenv("IMAGE_PRESERVE_MESSAGES", "10"))
@@ -286,6 +287,7 @@ Path("memory").mkdir(exist_ok=True)
 Path("transformations").mkdir(exist_ok=True)
 channel_errors = []
 post_task_mode, autonomous_steps, new_burst, pending_event_append = False, 0, True, ([], False)
+consecutive_errors = 0
 try: # restore loop state saved alongside experience, so a restart continues where it left off
     with open("loop_state.json", "r", encoding="utf-8") as file:
         loop_state = json.load(file)
@@ -355,7 +357,7 @@ while True:
             tui.error("CHANNEL !", error_message)
             base_temporary_message += [{"role": "user", "content": error_message}]
             channel_errors.clear()
-        retry_message = None
+        retry_message, answers_without_tool_call = None, 0
         while True:
             temporary_message = list(base_temporary_message)
             if retry_message:
@@ -393,6 +395,9 @@ while True:
             if message.tool_calls:
                 message.tool_calls = message.tool_calls[:MAX_TOOL_CALLS]
                 break
+            answers_without_tool_call += 1
+            if answers_without_tool_call >= MAX_ANSWERS_WITHOUT_TOOL_CALL:
+                raise RuntimeError(f"the model returned no tool call {answers_without_tool_call} times in a row")
             if response.choices[0].finish_reason == "length":
                 tui.retry("Output token limit reached without a tool call")
                 retry_message = [{"role": "user", "content": "[OUTPUT TOKEN LIMIT REACHED. CALL THE REQUIRED TOOL CONCISELY.]"}]
@@ -442,6 +447,7 @@ while True:
             autonomous_steps = 0
             pending_event_append = slow_wait_for_input(experience, channel_errors)
         save_loop_state()
+        consecutive_errors = 0
     except KeyboardInterrupt:
         tui.stopped()
         break
@@ -452,4 +458,7 @@ while True:
     except Exception as error:
         tui.failure(f"{type(error).__name__}: {error}")
         experience = experience[:history_checkpoint]
-        time.sleep(ERROR_RECOVERY_TIME)
+        # each failure in a row doubles the wait, up to SLOW_STEP_DELAY, so a lasting fault (wrong key, no credit,
+        # provider refusing the request) is not retried back to back
+        consecutive_errors += 1
+        time.sleep(min(ERROR_RECOVERY_TIME * 2 ** (consecutive_errors - 1), max(ERROR_RECOVERY_TIME, SLOW_STEP_DELAY)))
