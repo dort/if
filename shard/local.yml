@@ -106,13 +106,18 @@ services:
       # The bridge signs with the validator4 development key; see the bridge service.
       - CHAIN_BRIDGE_PUBLIC_KEY=${VALIDATOR4_PUBLIC_KEY}
       - LLM_MODEL=${LLM_MODEL:-qwen/qwen4-35b-a3b}
-      # Pacing. iter pauses SLOW_STEP_DELAY seconds after the model calls nop,
-      # after every step of self-chosen work, and after MAX_FAST_STEPS steps on
-      # one user task. A pause ends within a second when a message arrives.
-      # With one call per pause plus about 50 s per call on the shard, 720 s
-      # gives 4 to 5 calls per hour while nobody is talking to iter.
+      # Pacing. iter pauses SLOW_STEP_DELAY seconds after the model calls nop
+      # and after every step of self-chosen work. A pause ends within a second
+      # when a message arrives. With one call per pause plus about 50 s per
+      # call on the shard, 720 s gives 4 to 5 calls per hour while nobody is
+      # talking to iter.
       - SLOW_STEP_DELAY=${SLOW_STEP_DELAY:-720}
-      - MAX_FAST_STEPS=${MAX_FAST_STEPS:-200}
+      # iter also pauses after this many steps on one user task without a new
+      # message. The owner wants no such pause, so the value is out of reach.
+      - MAX_FAST_STEPS=${MAX_FAST_STEPS:-1000000}
+      # Longest single model response, reasoning included. 65536 is the
+      # maximum OpenRouter lists for qwen/qwen4-35b-a3b; iter's default is 20000.
+      - MAX_TOKENS=${MAX_TOKENS:-65536}
 
   # Relay between a Telegram bot and iter. The only container that holds the
   # bot token, so the token cannot appear in iter's files, in a request

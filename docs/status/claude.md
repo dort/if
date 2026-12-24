@@ -2,6 +2,14 @@
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 
+## 2026-12-24: no step brake, longer responses
+
+Owner's decision: iter is not to be limited; the owner stops it by hand.
+`shard/local.yml` now passes `MAX_FAST_STEPS=1000000` (no pause during a
+user task) and `MAX_TOKENS=65536` (the model's listed maximum; untested
+against the real provider). `SLOW_STEP_DELAY=720` stays, for 4 to 5 idle
+calls per hour.
+
 ## 2026-12-24: Telegram relay container
 
 Owner's decisions: the bot token must not be readable by iter's model, and

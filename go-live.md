@@ -64,9 +64,10 @@ deletes the current chain.
 **3. Create the OpenRouter key.**
 
 - Sign in at https://openrouter.ai and make sure the account has credits.
-- Create a new key for this project only (Settings, then API Keys) and give it
-  a **credit limit**. The limit is the bound on what this run can spend,
-  because iter calls the model continuously (see "What to expect").
+- Create a new key for this project only (Settings, then API Keys). A
+  **credit limit** on the key is the only bound on what this run can spend:
+  nothing in iter, the bridge or the relay limits tokens or calls. Set one or
+  leave it unlimited, as you prefer.
 - Copy the key. Do not paste it into a file, a chat with Claude or Codex, or
   a shell command line.
 
@@ -178,16 +179,18 @@ What to know about this channel:
 
 ## How often iter calls the model
 
-Every step iter takes is one model call. iter pauses in three situations, and
+Every step iter takes is one model call. iter pauses in two situations, and
 a pause ends within a second when a message arrives:
 
 | Situation | Pause |
 |---|---|
 | The model says it has nothing to do (it calls its `nop` tool) | `SLOW_STEP_DELAY` seconds |
 | iter is doing work it chose itself, with no task from you since its last `nop` | `SLOW_STEP_DELAY` seconds after every step |
-| iter is working on a task you gave it | none, until `MAX_FAST_STEPS` steps have passed without a new message; then one pause of `SLOW_STEP_DELAY` seconds |
+| iter is working on a task someone gave it | none |
 
-The container starts with `SLOW_STEP_DELAY=720` and `MAX_FAST_STEPS=200`.
+The container starts with `SLOW_STEP_DELAY=720`. iter's third kind of pause,
+after `MAX_FAST_STEPS` steps on one task, is switched off by setting that
+value to 1,000,000.
 With about 50 seconds per call on the shard, that gives:
 
 - **Idle:** one call every 13 minutes, which is 4 to 5 per hour.
@@ -195,8 +198,13 @@ With about 50 seconds per call on the shard, that gives:
   call is in progress, in which case it starts when that call ends (at most
   about a minute). The answer then takes one call, about a minute.
 - **A long task:** calls run back to back, about 70 per hour, until the model
-  calls `nop`. After 200 steps (about 3 hours) without a new message iter
-  pauses once for 12 minutes and then continues.
+  calls `nop`. Nothing else stops it, so a task the model never finishes
+  runs until you stop iter or the key's credit runs out.
+
+One response can be up to 65,536 tokens long (`MAX_TOKENS`), the maximum
+OpenRouter lists for this model. If a provider refuses that value, the
+records show `HTTP 400` with the reason; add `MAX_TOKENS=20000` to the file
+named below and restart iter.
 
 To use other values, add lines such as `SLOW_STEP_DELAY=300` to
 `shard/upstream/docker/.env` and run `shard/up.sh iter` again.

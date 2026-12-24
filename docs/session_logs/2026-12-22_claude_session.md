@@ -1246,3 +1246,84 @@ The live iter check is still running (the cleanup, the timing of the channel wit
 <summary>Background command "Remove test containers and state; time the channel with no relay; rerun checks" completed (exit code 0)</summary>
 </task-notification>
 
+- *tool: Bash* Confirm the check passed, then commit and push the relay
+
+### Claude (2026-12-24 08:55:03)
+
+The checks passed, and the Telegram relay is committed and pushed as `fe360a1`; `main` on `dort/if` is in sync with local. The earlier batch (internet access and pacing) went up before it as `5cec1f7`.
+
+## What the relay is
+
+- **Container `iter-telegram`:** the only place the bot token exists, held in memory the same way the bridge holds the OpenRouter key. It fetches messages from Telegram and posts iter's replies.
+- **iter's side:** a small channel file that asks the relay for messages and hands it replies. iter sees each message as `[telegram] <sender>: <text>`. With no relay running the channel does nothing.
+- **No allow list,** as you decided: anyone who writes to the bot reaches iter.
+
+## How you use it
+
+The steps are in a new optional section of `go-live.md`:
+
+1. Create the bot with `@BotFather` (`/newbot`), and for group use send `/setprivacy` and choose Disable.
+2. `shard/up.sh telegram`
+3. `shard/enter-telegram-token.sh`, then paste the token.
+4. `docker logs iter-telegram` should end with `connected to Telegram as @<bot username>`.
+
+## What was checked
+
+- **Offline tests:** 23 pass, 4 of them new for the relay.
+- **Containers, by hand, with a simulated Telegram and the fake provider:** a message arrived in iter and in the request record on chain, iter's reply reached the simulated Telegram in the right chat, and the token appeared neither in iter's container nor in any record.
+- **Regression:** the host iter check passes.
+
+The real Telegram service has not been used, so your first message to the bot is the first real test.
+
+## Limits to know
+
+- **Replies go to whichever chat wrote most recently.** If two chats write at nearly the same time, an answer can land in the wrong one. Fixing that means telling iter's model which chat each message came from and letting it address replies.
+- **Every Telegram message is stored on chain and sent to OpenRouter,** with the sender's username or first name and any group title.
+- **Text only.** Photos, files and voice messages are ignored.
+- **The token is lost when the relay restarts,** like the OpenRouter key. Messages sent meanwhile are delivered once you re-enter it.
+
+The shard's eight containers are running and all test containers are removed, so the environment is ready for the steps in `go-live.md`.
+
+---
+
+## User (2026-12-24 09:00:41)
+
+I'm almost ready to go live, but I just want to confirm where we stand currently with regard to parameters involving token budget -- what I'd prefer is we don't limit this iterfly instance at all (i'll shut it down when I want to save tokens)
+
+- *tool: Bash* ls shard/upstream/docker/genesis 2>/dev/null; cat shard/upstream/docker/genesis/wallets.txt 2>/dev/null | cut -c1-120; sed -n 2p shard/upstream/docker/resources/keys.txt | cut -d, -f3; grep -n "VALIDA
+
+### Claude (2026-12-24 09:01:14)
+
+Nothing in this setup budgets tokens or spending. The only spending cap is the credit limit you put on the OpenRouter key yourself, so if you want no limit, create the key without one (or with a high one). Three settings still restrict iter in other ways, and two of them you may want changed.
+
+## Where each limit stands
+
+| Limit | Current value | What it does |
+|---|---|---|
+| OpenRouter key credit limit | whatever you set | The only cap on total spending. |
+| `MAX_TOKENS` | 20,000 (iter's default) | Caps the length of one model response, reasoning included. The model allows 65,536. |
+| `MAX_FAST_STEPS` | 200 | After 200 steps on one task without a new message, iter pauses once for 12 minutes, then continues. |
+| `SLOW_STEP_DELAY` | 720 s | Gives the 4 to 5 idle calls per hour you asked for. Does not slow work on a task. |
+| History size (`MAX_EXPERIENCE_CHARS` and related) | 1,000,000 characters | Trims old history so a request fits the model's context and one chain record. |
+| Shard throughput | about 70 calls per hour | Each call waits for two finalizations. This is inherent to recording on chain. |
+| On-chain funds for iter and the bridge | enough for millions of calls | Each record costs a fee from a development wallet. Not a practical limit. |
+
+There is no daily cap, no per-session cap and no call counter anywhere in iter, the bridge or the relay.
+
+## What I would change for "no limits"
+
+- **`MAX_FAST_STEPS`:** raise it far enough that the 12-minute pause never happens during a task. This is the one setting that actually interrupts work, and you said you will shut iter down yourself.
+- **`MAX_TOKENS`:** I would raise it to 65,536, the model's maximum, so a long answer is not cut off. One uncertainty: I have not checked whether every OpenRouter provider for this model accepts that value; the first live calls would show it as an HTTP error in the records. The container does not pass this setting through today, so either choice needs a small edit.
+- **History size:** I would leave it. Removing it would let a request outgrow what one chain record can hold (about 4.9 MB), and iter would then fail on every call.
+- **`SLOW_STEP_DELAY`:** I would leave it at 720, since that is the idle rate you chose and it costs nothing while iter is working.
+
+Should I raise `MAX_FAST_STEPS` so tasks never pause and set `MAX_TOKENS` to 65,536 in `shard/local.yml`?
+
+---
+
+## User (2026-12-24 09:02:03)
+
+yes, raise both, then commit and push
+
+- *tool: Bash* Raise both settings, verify, commit and push
+
