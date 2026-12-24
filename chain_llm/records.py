@@ -24,7 +24,8 @@ import time
 from f1r3fly.client import F1r3flyClient
 from f1r3fly.par import par_value
 from f1r3fly.pb.CasperMessage_pb2 import DeployDataProto
-from f1r3fly.pb.DeployServiceCommon_pb2 import DEPLOY_STATE_FINALIZED, DEPLOY_STATE_PENDING
+from f1r3fly.pb.DeployServiceCommon_pb2 import (
+    DEPLOY_STATE_EXPIRED, DEPLOY_STATE_FAILED, DEPLOY_STATE_FINALIZED, DEPLOY_STATE_PENDING, DEPLOY_STATE_REJECTED)
 from f1r3fly.util import create_deploy_data
 
 SHARD_ID = "root"
@@ -43,6 +44,8 @@ PHLO_BASE = 100_000
 _SAFE_VALUE = re.compile(r"[A-Za-z0-9+/=_.:-]*\Z")
 _UNLIMITED_MESSAGE_SIZE = (("grpc.max_send_message_length", -1), ("grpc.max_receive_message_length", -1))
 _SCAN_CHUNK_BLOCKS = 50
+# States in which a deploy has ended without storing a record.
+_NO_RECORD_STATES = (DEPLOY_STATE_FAILED, DEPLOY_STATE_EXPIRED, DEPLOY_STATE_REJECTED)
 
 
 def connect(grpc_address):
@@ -157,20 +160,29 @@ class FinalizedRecords:
         return found
 
     def _read_block(self, block_hash, found):
-        """Appends the block's finalized records to `found`. Returns False if a
-        deploy in the block is still pending, in which case the block is read again."""
+        """Appends the block's finalized records to `found`. Returns False if the
+        node does not yet give a final answer for a deploy in the block, in which
+        case nothing is appended and the block is read again."""
         deploys = [d for d in self.client.show_block(block_hash).deploys
                    if d.deployer in self.signers and not d.errored]
-        statuses = [self.client.deploy_finalization_status(d.sig) for d in deploys]
-        if any(s.state == DEPLOY_STATE_PENDING for s in statuses):
-            return False
-        for deploy, status in zip(deploys, statuses):
+        block_records = []
+        for deploy in deploys:
+            status = self.client.deploy_finalization_status(deploy.sig)
+            if status.state in _NO_RECORD_STATES:
+                continue
+            if status.state != DEPLOY_STATE_FINALIZED:
+                return False  # pending, or a state the node reports before it knows
             # A deploy can appear in more than one block. Its record is delivered
             # once, from the block its finalization status names.
-            if status.state == DEPLOY_STATE_FINALIZED and status.latestBlockHash.hex() == block_hash:
-                record = read_record(self.client, deploy.sig, block_hash)
-                if record is not None:
-                    found.append((deploy.sig, deploy.deployer, record))
+            if status.latestBlockHash.hex() != block_hash:
+                continue
+            record = read_record(self.client, deploy.sig, block_hash)
+            if record is None:
+                # A finalized deploy of a signer always stored a record. The node
+                # can report the deploy finalized before it serves the data.
+                return False
+            block_records.append((deploy.sig, deploy.deployer, record))
+        found.extend(block_records)
         return True
 
 

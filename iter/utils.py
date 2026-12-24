@@ -94,7 +94,13 @@ def _chain_completion(client, extra_body=None, **kwargs):
         _write_pending(pending)
     request_deploy_id = deploy.sig.hex()
     try:
-        node.send_deploy(deploy)  # the node accepts a deploy it already holds, so a resend is harmless
+        try:
+            node.send_deploy(deploy)  # the node accepts a deploy it already holds, so a resend is harmless
+        except DeployAdmissionRefused:
+            # The node also refuses a deploy it has already finalized, once the deploy's validity window has
+            # passed. That request is on chain and the bridge may answer it, so the attempt stays open.
+            if node.deploy_finalization_status(request_deploy_id).state != records.DEPLOY_STATE_FINALIZED:
+                raise
         records.wait_finalized(node, request_deploy_id, LLM_TIMEOUT)
     except (DeployAdmissionRefused, RuntimeError):
         # the node refused the deploy, or it failed or expired: the request was never finalized, so the bridge

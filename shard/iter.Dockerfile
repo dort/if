@@ -2,6 +2,11 @@
 FROM python@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 # python:3.13-slim
 
+# git, so that iter can clone and push to the project's repository. The
+# credential is entered by the owner with shard/enter-github-token.sh.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt /tmp/requirements/requirements.txt
 COPY shard/requirements.txt /tmp/requirements/shard/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements/requirements.txt && rm -r /tmp/requirements

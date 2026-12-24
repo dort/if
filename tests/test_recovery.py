@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 import grpc
-from f1r3fly.client import DeploySubmissionUnknown
+from f1r3fly.client import DeployAdmissionRefused, DeploySubmissionUnknown
 from f1r3fly.crypto import PrivateKey
 
 from chain_llm import bridge, fake_provider, records
@@ -68,6 +68,31 @@ class LostSubmissionReplyTests(unittest.TestCase):
         first, second = self.node.send_deploy.call_args_list
         self.assertEqual(first.args[0].SerializeToString(), second.args[0].SerializeToString())
         self.assertEqual(self.provider_calls, 1)
+        self.assertFalse(os.path.exists(utils.CHAIN_PENDING_FILE))
+
+
+class RefusedResendOfFinalizedRequestTests(LostSubmissionReplyTests):
+    """Seen on the live shard on 2026-12-24: a request was finalized, its answer was
+    late, and when the deploy's validity window had passed the node refused the
+    resend of it. Iter dropped the attempt and sent a second request for the step."""
+
+    def accept(self, deploy):
+        deploy_id = deploy.sig.hex()
+        if deploy_id in self.observer.states:
+            raise DeployAdmissionRefused.__new__(DeployAdmissionRefused)  # deploy_expired
+        request = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.observer.add(2, deploy_id, deploy.deployer.hex(), request)
+        self.answer = lambda: self.observer.add(3, "aa" + deploy_id, "bridge", records.response_record(
+            deploy_id, request["session"], request["attempt"], "answered", 200, fake_provider.COMPLETION))
+
+    def test_same_request_is_resumed_without_a_second_provider_call(self):
+        ask = dict(model="primary", messages=[{"role": "user", "content": "hello"}])
+        with patch.object(utils, "LLM_TIMEOUT", 0), self.assertRaises(TimeoutError):
+            utils.chat_completion(self.client, **ask)  # finalized, not answered in time
+        self.answer()
+        response, _ = utils.chat_completion(self.client, **ask)
+        self.assertEqual(response.id, "fake-completion")
+        self.assertEqual(sum(1 for deploy_id, _ in self.observer.data if not deploy_id.startswith("aa")), 2)  # block 1's and the request
         self.assertFalse(os.path.exists(utils.CHAIN_PENDING_FILE))
 
 

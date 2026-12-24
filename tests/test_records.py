@@ -6,7 +6,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from chain_llm import records, show_records
-from tests.test_audit import Observer
+from tests.test_audit import Observer, pb
 
 REQUEST = records.request_record("test-session", 1, b"{}")
 
@@ -24,6 +24,40 @@ class IncompleteReadTests(unittest.TestCase):
         observer.add(2, "02", "iter", REQUEST)
         self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["02"])
         self.assertEqual(reader.next_height, 4)
+
+
+class UnreadyDeployTests(unittest.TestCase):
+    """Seen on the live shard on 2026-12-24: a finalized request record in block
+    27288 was never delivered to the bridge. The reader had marked the block as
+    read at a moment when the node did not yet give the record."""
+
+    def test_deploy_without_a_final_state_is_read_again(self):
+        observer = Observer()
+        observer.add(1, "01", "iter", REQUEST, state=pb.DEPLOY_STATE_UNSPECIFIED)
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        self.assertEqual(reader.poll(), [])
+        self.assertEqual(reader.next_height, 1)
+        observer.states["01"].state = pb.DEPLOY_STATE_FINALIZED
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["01"])
+        self.assertEqual(reader.next_height, 2)
+
+    def test_finalized_deploy_whose_record_is_not_readable_yet_is_read_again(self):
+        observer = Observer()
+        block = observer.add(1, "01", "iter", REQUEST)
+        key = ("01", block.blockInfo.blockHash)
+        payload, observer.data[key] = observer.data[key], type(observer.data[key])()
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        self.assertEqual(reader.poll(), [])
+        self.assertEqual(reader.next_height, 1)
+        observer.data[key] = payload
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["01"])
+
+    def test_failed_deploy_does_not_hold_the_reader(self):
+        observer = Observer()
+        observer.add(1, "01", "iter", REQUEST, state=pb.DEPLOY_STATE_FAILED)
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        self.assertEqual(reader.poll(), [])
+        self.assertEqual(reader.next_height, 2)
 
 
 class ListingTests(unittest.TestCase):
