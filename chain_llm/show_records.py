@@ -38,6 +38,8 @@ def main():
     for deploy_id, signer, record in found:
         if signer == arguments.bridge_public_key and record.get("kind") == "response":
             responses.setdefault(record.get("request"), []).append((deploy_id, record))
+    superseded = {record.get("request"): record.get("reason") for _, signer, record in found
+                  if signer == arguments.iter_public_key and record.get("kind") == "supersede"}
     requests = [(deploy_id, record) for deploy_id, signer, record in found
                 if signer == arguments.iter_public_key and record.get("kind") == "request"
                 and arguments.session in (None, record.get("session"))]
@@ -51,6 +53,8 @@ def main():
             problems.append(f"requests {attempts[attempt][:16]} and {deploy_id[:16]} carry the same session and attempt")
         attempts[attempt] = deploy_id
         answers = responses.pop(deploy_id, [])
+        if deploy_id in superseded:
+            line += f", superseded by iter (reason {superseded[deploy_id]})"
         if not answers:
             unanswered += 1
             print(line + ", no response record")

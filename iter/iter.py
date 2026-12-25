@@ -199,6 +199,46 @@ def slow_wait_for_input(experience, channel_errors):
             return events, user_task
     return events, False
 
+def wait_for_supersede():
+    """Called when the stored attempt's outcome on chain is "unknown" or "rejected": the provider may have been
+    paid for it and its answer cannot be read. The attempt is never dropped silently (the owner's decision of
+    2026-12-25). It is given up only through a supersede record on chain, and this function returns once that
+    record is finalized, so that the loop's next call sends a new request.
+    What leads to a supersede: the loop's own rule, once per step, when the step is work for a user (the reply
+    is blocked without the answer, or a new user message arrives while waiting). For self-chosen work, and
+    after that one automatic supersede, only the file utils.SUPERSEDE_FILE, which shard/supersede-attempt.sh
+    creates. The file does not prove who asked: anything that can write to the work directory can create it."""
+    global pending_event_append, automatic_supersedes
+    reason = "blocked-user-task" if not post_task_mode and automatic_supersedes == 0 else None
+    if reason is None:
+        notice = "[iter] Stopped: a model request has an unknown outcome on chain. Waiting for a supersede (shard/supersede-attempt.sh)."
+        for path in sorted(Path("channels").glob("*.py")):
+            if not path.name.startswith("_"):
+                invoke_dynamic(path, "send", notice)  # a channel that cannot send reports an error, which is ignored
+    while reason is None:
+        if os.path.exists(utils.SUPERSEDE_FILE):
+            os.unlink(utils.SUPERSEDE_FILE)
+            reason = "file-request"
+            break
+        time.sleep(1)
+        received, user_task = receive(experience, channel_errors)
+        if received:  # kept for the step after the supersede
+            pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
+            save_loop_state()
+            if user_task and automatic_supersedes == 0:
+                reason = "new-user-input"
+    if reason != "file-request":
+        # Counted and saved before the record is sent: a stop in between must not allow a second automatic one.
+        automatic_supersedes += 1
+        save_loop_state()
+    while True:
+        try:
+            utils.supersede_attempt(client, reason)
+            return
+        except Exception as error:  # for example the node is unreachable: try again, the decision stands
+            tui.failure(f"supersede not recorded yet: {type(error).__name__}: {error}")
+            time.sleep(ERROR_RECOVERY_TIME)
+
 def save_experience(experience):
     with open("experience.tmp", "w", encoding="utf-8") as file:
         json.dump(experience, file, ensure_ascii=False, indent=2)
@@ -206,7 +246,7 @@ def save_experience(experience):
 
 def save_loop_state():
     with open("loop_state.tmp", "w", encoding="utf-8") as file:
-        json.dump({"post_task_mode": post_task_mode, "autonomous_steps": autonomous_steps, "new_burst": new_burst, "pending_event_append": pending_event_append}, file, ensure_ascii=False)
+        json.dump({"post_task_mode": post_task_mode, "autonomous_steps": autonomous_steps, "new_burst": new_burst, "pending_event_append": pending_event_append, "automatic_supersedes": automatic_supersedes}, file, ensure_ascii=False)
     os.replace("loop_state.tmp", "loop_state.json")
 
 # --------------------------------------------------------------------
@@ -288,11 +328,13 @@ Path("transformations").mkdir(exist_ok=True)
 channel_errors = []
 post_task_mode, autonomous_steps, new_burst, pending_event_append = False, 0, True, ([], False)
 consecutive_errors = 0
+automatic_supersedes = 0  # supersedes decided by the loop's own rule since the last completed step; saved in loop_state.json
 try: # restore loop state saved alongside experience, so a restart continues where it left off
     with open("loop_state.json", "r", encoding="utf-8") as file:
         loop_state = json.load(file)
     post_task_mode, autonomous_steps, new_burst = loop_state["post_task_mode"], loop_state["autonomous_steps"], loop_state["new_burst"]
     pending_event_append = tuple(loop_state["pending_event_append"])
+    automatic_supersedes = loop_state.get("automatic_supersedes", 0)  # absent in a file saved before 2026-12-25
 except FileNotFoundError:
     pass
 cleanup_interval = MAX_EXPERIENCE_SIZE - RETAIN_EXPERIENCE_SIZE
@@ -395,6 +437,7 @@ while True:
             if message.tool_calls:
                 message.tool_calls = message.tool_calls[:MAX_TOOL_CALLS]
                 break
+            utils.release_attempt()  # an answer without a tool call is used up here: the next call asks for one
             answers_without_tool_call += 1
             if answers_without_tool_call >= MAX_ANSWERS_WITHOUT_TOOL_CALL:
                 raise RuntimeError(f"the model returned no tool call {answers_without_tool_call} times in a row")
@@ -436,6 +479,7 @@ while True:
             tui.tool_call(tool_name, tool_arguments, ret, failed)
         history_checkpoint = len(experience) #tool calls succeeded, even on later exception we won't unroll them
         save_experience(experience)
+        utils.release_attempt()  # only now: a stop before the save reads the same answer from the chain again
         autonomous_steps = 0 if user_task else autonomous_steps + 1
         called_nop = any(call.function.name == "nop" for call in message.tool_calls)
         if called_nop:
@@ -446,6 +490,7 @@ while True:
             # pauses only after MAX_FAST_STEPS steps without new input.
             autonomous_steps = 0
             pending_event_append = slow_wait_for_input(experience, channel_errors)
+        automatic_supersedes = 0
         save_loop_state()
         consecutive_errors = 0
     except KeyboardInterrupt:
@@ -453,8 +498,12 @@ while True:
         break
     except utils.UnresolvedAttempt as error:
         tui.failure(f"{type(error).__name__}: {error}")
-        tui.stopped()
-        break
+        experience = experience[:history_checkpoint]
+        try:
+            wait_for_supersede()
+        except KeyboardInterrupt:
+            tui.stopped()
+            break
     except Exception as error:
         tui.failure(f"{type(error).__name__}: {error}")
         experience = experience[:history_checkpoint]

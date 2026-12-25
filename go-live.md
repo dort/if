@@ -347,11 +347,18 @@ When you are finished for good, also revoke the key at OpenRouter.
   credits), start iter. Each failure in a row doubles iter's wait before the
   next try, from 1 second up to 12 minutes, and five answers in a row without
   a tool call count as one failure.
-- **iter shows `UnresolvedAttempt` and stops.** An attempt ended as `unknown`
-  or `rejected`. Look at it with `shard/show-records.sh` and at OpenRouter's
-  Activity page. `docker start rnode.iter` makes iter take that step again as
-  a new request, so if OpenRouter did serve the first one you pay for the
-  step twice, and a command the model ran may run twice.
+- **iter shows `UnresolvedAttempt`.** An attempt ended as `unknown` or
+  `rejected`: OpenRouter may have served and charged it, and its answer
+  cannot be read. iter never drops such an attempt silently, also not after
+  a restart. Asking again needs a supersede record on chain:
+  - In work on a user's task iter supersedes once by itself and asks again
+    (`show-records.sh` shows `superseded by iter (reason blocked-user-task)`
+    or `new-user-input`).
+  - In self-chosen work, or if the repeated request ends the same way, iter
+    sends one notice to its channels and waits, still running and still
+    collecting messages. Run `shard/supersede-attempt.sh` to let it ask
+    again. If OpenRouter did serve the first request you pay for the step
+    twice.
 - **iter shows `TimeoutError` or a connection error and keeps running.** It
   is still waiting for the same attempt and does not send a new request for
   it. If the bridge is running and has the key, this resolves by itself.

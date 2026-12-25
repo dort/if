@@ -92,9 +92,9 @@ services:
     # longer prevents a shell command from contacting some other service.
     networks: [iter-only]
     depends_on: [deploy-queue1]
-    # Not restarted automatically. iter exits on purpose when an attempt's
-    # outcome is unknown, so that the same step is not sent to the provider a
-    # second time; a restart would send it. Start it again with: docker start rnode.iter
+    # Not restarted automatically: stopping iter is the owner's way to stop
+    # spending. When an attempt's outcome is unknown iter keeps running and
+    # waits for a supersede (shard/supersede-attempt.sh); see iter.py.
     restart: "no"
     # iter's full-screen terminal interface. Use it with: docker attach rnode.iter
     # Leave it running with Ctrl-p Ctrl-q.

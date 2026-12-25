@@ -103,7 +103,7 @@ class Bridge:
         self.send_attempt_headers = arguments.send_attempt_headers
         self.client = records.connect(arguments.node_grpc_address)
         self.requests = {}          # request deploy ID -> request record, finalized and not yet answered on chain
-        self.answered = set()       # request deploy IDs that have a finalized response record
+        self.answered = set()       # request deploy IDs that have a finalized response record or supersede record
 
         # A call file left in state "sent" means the previous process stopped
         # between sending a request and saving the answer. The provider may have
@@ -145,6 +145,10 @@ class Bridge:
         # so that a request whose response is already on chain is not answered twice.
         for deploy_id, signer, record in self.chain.poll():
             if signer == self.public_key and record.get("kind") == "response":
+                self.answered.add(record.get("request"))
+            elif signer == self.iter_public_key and record.get("kind") == "supersede":
+                # Iter has given up this request and may ask again for the same step. Answering it now
+                # would be a provider call whose answer nobody reads, so it is treated as closed.
                 self.answered.add(record.get("request"))
             elif signer == self.iter_public_key and record.get("kind") == "request":
                 if well_formed(record):

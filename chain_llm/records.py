@@ -66,6 +66,12 @@ def response_record(request_deploy_id, session, attempt, outcome, status=0, body
             "outcome": outcome, "status": status, "body": base64.b64encode(body).decode()}
 
 
+def supersede_record(request_deploy_id, reason):
+    """Iter's statement that it has given up waiting for the answer to a request and may ask again for the
+    same step. The bridge does not send a superseded request to the provider."""
+    return {"kind": "supersede", "request": request_deploy_id, "reason": reason}
+
+
 def record_term(record):
     """Returns the Rholang source of a deploy that stores `record`."""
     fields = []

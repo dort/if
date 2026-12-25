@@ -68,7 +68,7 @@ class LostSubmissionReplyTests(unittest.TestCase):
         first, second = self.node.send_deploy.call_args_list
         self.assertEqual(first.args[0].SerializeToString(), second.args[0].SerializeToString())
         self.assertEqual(self.provider_calls, 1)
-        self.assertFalse(os.path.exists(utils.CHAIN_PENDING_FILE))
+        self.assertTrue(os.path.exists(utils.CHAIN_PENDING_FILE))  # kept until the caller has used the answer
 
 
 class RefusedResendOfFinalizedRequestTests(LostSubmissionReplyTests):
@@ -93,7 +93,90 @@ class RefusedResendOfFinalizedRequestTests(LostSubmissionReplyTests):
         response, _ = utils.chat_completion(self.client, **ask)
         self.assertEqual(response.id, "fake-completion")
         self.assertEqual(sum(1 for deploy_id, _ in self.observer.data if not deploy_id.startswith("aa")), 2)  # block 1's and the request
-        self.assertFalse(os.path.exists(utils.CHAIN_PENDING_FILE))
+        self.assertTrue(os.path.exists(utils.CHAIN_PENDING_FILE))  # kept until the caller has used the answer
+
+
+class RefusedResendOfPendingRequestTests(RefusedResendOfFinalizedRequestTests):
+    """Reproduced offline by Codex on 2026-12-24: the request is in a block that is not finalized
+    yet when the node refuses the resend. The request can still be finalized and answered, so the
+    attempt has to stay open. Iter dropped it and sent a second request for the step."""
+
+    def accept(self, deploy):
+        deploy_id = deploy.sig.hex()
+        if deploy_id in self.observer.states:
+            raise DeployAdmissionRefused.__new__(DeployAdmissionRefused)
+        request = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.observer.add(2, deploy_id, deploy.deployer.hex(), request, state=records.DEPLOY_STATE_PENDING)
+
+        def answer():
+            self.observer.states[deploy_id].state = records.DEPLOY_STATE_FINALIZED
+            self.observer.add(3, "aa" + deploy_id, "bridge", records.response_record(
+                deploy_id, request["session"], request["attempt"], "answered", 200, fake_provider.COMPLETION))
+        self.answer = answer
+
+    def test_refused_resend_keeps_the_attempt_while_the_request_is_pending(self):
+        ask = dict(model="primary", messages=[{"role": "user", "content": "hello"}])
+        with patch.object(utils, "LLM_TIMEOUT", 0):
+            for _ in range(2):  # the second call is the refused resend
+                with self.assertRaises(TimeoutError):
+                    utils.chat_completion(self.client, **ask)
+                self.assertTrue(os.path.exists(utils.CHAIN_PENDING_FILE))
+
+
+class StoredAttemptTests(LostSubmissionReplyTests):
+    """The owner's decision of 2026-12-25: the stored attempt is not deleted while its outcome is
+    unknown or while what its answer led to is unsaved. Asking again for the same step needs a
+    supersede record on chain. Before, the attempt was deleted as soon as a response record was read."""
+    test_same_request_is_resumed_without_a_second_provider_call = None  # the inherited case does not apply here
+    outcome, status = "answered", 200
+
+    def accept(self, deploy):
+        deploy_id = deploy.sig.hex()
+        if deploy_id in self.observer.states:
+            return
+        record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.observer.add(2, deploy_id, deploy.deployer.hex(), record)
+        if record["kind"] == "request":
+            self.provider_calls += 1
+            body = fake_provider.COMPLETION if self.outcome == "answered" else b""
+            self.observer.add(3, "aa" + deploy_id, "bridge", records.response_record(
+                deploy_id, record["session"], record["attempt"], self.outcome, self.status, body))
+
+    def setUp(self):
+        super().setUp()
+        self.lose_reply = False
+        self.ask = dict(model="primary", messages=[{"role": "user", "content": "hello"}])
+
+    def test_answer_is_read_again_until_the_attempt_is_released(self):
+        first, _ = utils.chat_completion(self.client, **self.ask)
+        # Iter stops here, before it has saved what the answer led to, and starts again.
+        second, _ = utils.chat_completion(self.client, **self.ask)
+        self.assertEqual((first.id, second.id), ("fake-completion", "fake-completion"))
+        self.assertEqual(self.provider_calls, 1)
+        utils.release_attempt()
+        utils.chat_completion(self.client, **self.ask)
+        self.assertEqual(self.provider_calls, 2)
+
+    def test_unknown_outcome_stops_every_call_until_the_attempt_is_superseded(self):
+        self.outcome, self.status = "unknown", 0
+        for _ in range(2):  # the second call stands for Iter after a restart
+            with self.assertRaises(utils.UnresolvedAttempt):
+                utils.chat_completion(self.client, **self.ask)
+        self.assertEqual(self.provider_calls, 1)
+        request_deploy_id = self.node.send_deploy.call_args.args[0].sig.hex()
+        utils.supersede_attempt(self.client, "file-request")
+        supersede = json.loads(self.node.send_deploy.call_args.args[0].term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.assertEqual(supersede, {"kind": "supersede", "request": request_deploy_id, "reason": "file-request"})
+        self.outcome, self.status = "answered", 200
+        response, _ = utils.chat_completion(self.client, **self.ask)
+        self.assertEqual(response.id, "fake-completion")
+        self.assertEqual(self.provider_calls, 2)
+
+    def test_error_status_from_the_provider_is_a_known_outcome(self):
+        self.status = 500
+        with self.assertRaises(RuntimeError):
+            utils.chat_completion(self.client, **self.ask)
+        self.assertFalse(os.path.exists(utils.CHAIN_PENDING_FILE))  # the next call is a new attempt
 
 
 class SharedStateDirectoryTests(unittest.TestCase):
@@ -163,6 +246,12 @@ class NodeOutageTests(unittest.TestCase):
         self.run_passes(3)
         self.assertEqual(self.provider.call_count, 1)
         self.assertEqual(len(self.responses()), 1)
+
+    def test_superseded_request_is_not_sent_to_the_provider(self):
+        self.observer.add(1, "02", "iter", records.supersede_record("01", "file-request"))
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 0)
+        self.assertEqual(len(self.responses()), 0)
 
     def test_failed_submission_resends_the_saved_answer(self):
         def fail_once(deploy):

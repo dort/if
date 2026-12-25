@@ -17,7 +17,8 @@ from pathlib import Path
 CHAIN_NODE_GRPC_ADDRESS = os.getenv("CHAIN_NODE_GRPC_ADDRESS", "127.0.0.1:40411")  # Iter's own node (validator1's deploy queue)
 CHAIN_SIGNING_KEY_FILE = os.getenv("CHAIN_SIGNING_KEY_FILE", "")  # file holding Iter's private key in hex
 CHAIN_BRIDGE_PUBLIC_KEY = os.getenv("CHAIN_BRIDGE_PUBLIC_KEY", "")  # only response records signed by this key are accepted
-CHAIN_PENDING_FILE = "chain_pending.json"  # the attempt whose response has not been read yet
+CHAIN_PENDING_FILE = "chain_pending.json"  # the stored attempt: kept until release_attempt or supersede_attempt
+SUPERSEDE_FILE = "supersede_attempt"  # created with shard/supersede-attempt.sh to give up the stored attempt
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "500"))  # seconds to wait for each of: request finalized, response finalized
 MODEL = os.getenv("LLM_MODEL", "qwen/qwen4-35b-a3b")
 BACKUP_MODEL = os.getenv("LLM_BACKUP_MODEL", "")
@@ -74,9 +75,12 @@ def _write_pending(pending):
 
 def _chain_completion(client, extra_body=None, **kwargs):
     """Sends one request to the provider through the shard and returns the answer as a ChatCompletion.
-    One call is one attempt: one request record and one response record on chain.
-    The signed request deploy is saved in CHAIN_PENDING_FILE before it is sent. If Iter is interrupted or times
-    out while waiting, the next call waits for that attempt's response instead of sending a new request."""
+    One attempt is one request record and one response record on chain.
+    The signed request deploy is saved in CHAIN_PENDING_FILE before it is sent. While that file exists, every
+    call belongs to the same attempt: it waits for that attempt's response instead of sending a new request, and
+    returns the same answer again if the answer is already on chain. The file stays after a usable answer (the
+    caller deletes it with release_attempt once what the answer led to is saved) and after an outcome of
+    "unknown" or "rejected" (only supersede_attempt deletes it then)."""
     from openai.types.chat import ChatCompletion
     from f1r3fly.client import DeployAdmissionRefused
     records, node = client["records"], client["node"]
@@ -97,9 +101,12 @@ def _chain_completion(client, extra_body=None, **kwargs):
         try:
             node.send_deploy(deploy)  # the node accepts a deploy it already holds, so a resend is harmless
         except DeployAdmissionRefused:
-            # The node also refuses a deploy it has already finalized, once the deploy's validity window has
-            # passed. That request is on chain and the bridge may answer it, so the attempt stays open.
-            if node.deploy_finalization_status(request_deploy_id).state != records.DEPLOY_STATE_FINALIZED:
+            # The node also refuses a deploy that is already in a block. If that block is finalized the bridge
+            # may answer the request, and if it is not finalized yet it still can be, so the attempt stays open
+            # in both cases. The node reports "pending" for a deploy it has never seen too, with no block.
+            status = node.deploy_finalization_status(request_deploy_id)
+            in_a_block = status.state == records.DEPLOY_STATE_PENDING and status.latestBlockHash
+            if status.state != records.DEPLOY_STATE_FINALIZED and not in_a_block:
                 raise
         records.wait_finalized(node, request_deploy_id, LLM_TIMEOUT)
     except (DeployAdmissionRefused, RuntimeError):
@@ -109,16 +116,41 @@ def _chain_completion(client, extra_body=None, **kwargs):
         os.unlink(CHAIN_PENDING_FILE)
         raise
     response = records.wait_for_response(node, CHAIN_BRIDGE_PUBLIC_KEY, request_deploy_id, pending["start_height"], LLM_TIMEOUT)
-    os.unlink(CHAIN_PENDING_FILE)
     if response["outcome"] != "answered":
         raise UnresolvedAttempt(f"request {request_deploy_id[:16]} has outcome {response['outcome']!r} on chain")
-    response_body = base64.b64decode(response["body"])
-    if response["status"] != 200:
-        raise RuntimeError(f"provider returned HTTP {response['status']}: {response_body[:500].decode('utf-8', 'replace')}")
-    completion = ChatCompletion.model_validate_json(response_body)
-    if not completion.choices or completion.choices[0].finish_reason in (None, "error"):
-        raise RuntimeError("provider response has no valid finish_reason")
+    try:
+        response_body = base64.b64decode(response["body"])
+        if response["status"] != 200:
+            raise RuntimeError(f"provider returned HTTP {response['status']}: {response_body[:500].decode('utf-8', 'replace')}")
+        completion = ChatCompletion.model_validate_json(response_body)
+        if not completion.choices or completion.choices[0].finish_reason in (None, "error"):
+            raise RuntimeError("provider response has no valid finish_reason")
+    except Exception:
+        # the provider's answer is on chain and cannot be used. That outcome is known, so asking again is a new attempt.
+        os.unlink(CHAIN_PENDING_FILE)
+        raise
     return completion
+
+def release_attempt():
+    """Deletes the stored attempt. Called when its answer has been used: what the answer led to is saved, or the
+    answer is being replaced by a new request on purpose (no tool call, refusal answered by the backup model)."""
+    try:
+        os.unlink(CHAIN_PENDING_FILE)
+    except FileNotFoundError:
+        pass
+
+def supersede_attempt(client, reason):
+    """Gives up the stored attempt so that the next call sends a new request for the same step. A supersede
+    record naming the old request is finalized on chain first, so the repeat is on record and the bridge will
+    not send the old request to the provider any more. `reason` names what led to it: "file-request" (SUPERSEDE_FILE
+    was created) or a rule of the loop."""
+    records, node = client["records"], client["node"]
+    with open(CHAIN_PENDING_FILE, "r", encoding="utf-8") as file:
+        request = records.deploy_from_bytes(base64.b64decode(json.load(file)["deploy"]))
+    supersede = records.sign_record(node, client["key"], records.supersede_record(request.sig.hex(), reason))
+    node.send_deploy(supersede)
+    records.wait_finalized(node, supersede.sig.hex(), LLM_TIMEOUT)
+    os.unlink(CHAIN_PENDING_FILE)
 
 def chat_completion(client, model=None, backup_model=None, **kwargs):
     """Returns (response, used_model). Primary first, backup if no message returned."""
@@ -143,4 +175,5 @@ def chat_completion(client, model=None, backup_model=None, **kwargs):
             raise
         except Exception:
             raise error
+    release_attempt()  # the primary model's refusal is the answer to that attempt; the backup call is a new attempt
     return _chain_completion(client, model=backup_model, **_with_provider(kwargs, BACKUP_PROVIDER)), backup_model
