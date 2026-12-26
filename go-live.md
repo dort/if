@@ -363,7 +363,9 @@ When you are finished for good, also revoke the key at OpenRouter.
   - In self-chosen work, or if the repeated request ends the same way, iter
     sends one notice to its channels and waits, still running and still
     collecting messages, and answers each new message with the same notice
-    without a model call. The notice says only that iter is held. Run
+    without a model call. The notice says only "I'm waiting for a decision
+    on an earlier request." (and "I've saved your message." in reply to a
+    message). Run
     `shard/show-hold.sh` to see the command that lets it ask again:
     `shard/supersede.sh` followed by the request's ID. The command stores a
     supersede record signed with the owner's key

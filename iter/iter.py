@@ -213,8 +213,7 @@ def wait_for_supersede():
     without a model call."""
     global pending_event_append, automatic_supersedes
     request_deploy_id, owner_released = utils.owner_release_watch(client)
-    notice = ("[iter] Held: a model request of mine has an unknown outcome on chain, and I make no model call until "
-              "the owner releases it. The owner sees the command with shard/show-hold.sh")
+    notice = "I'm waiting for a decision on an earlier request."
     operator_notice = (f"A model request has an unknown outcome on chain. Iter makes no model call until the owner "
                        f"runs: shard/supersede.sh {request_deploy_id}")
     def released_by_owner():
@@ -223,8 +222,8 @@ def wait_for_supersede():
         except Exception as error:  # for example the node is unreachable: the next pass reads again
             tui.failure(f"could not read the chain for the owner's supersede: {type(error).__name__}: {error}")
             return False
-    def send_notice():
-        announce_hold(notice, operator_notice)
+    def send_notice(answers_a_message=False):
+        announce_hold(notice, operator_notice, answers_a_message)
     def supersede(reason):
         while True:
             try:
@@ -268,7 +267,7 @@ def _wait_for_supersede(request_deploy_id, released_by_owner, send_notice, super
         if received:
             pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
             save_loop_state()
-            send_notice()
+            send_notice(answers_a_message=True)
 
 def wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name):
     """Called after a restart for a tool call that was marked as started and not as finished, when the tool is not
@@ -277,15 +276,13 @@ def wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name
     incoming message with the notice, and returns the owner's statement, "ran" or "did-not-run"."""
     global pending_event_append
     statement = utils.owner_tool_call_watch(client, call_number, mark["start"])
-    notice = (f"[iter] Held: I was stopped while a tool call ({tool_name}) was running and cannot tell whether it took "
-              "effect. I do not run it again until the owner says whether it ran. The owner sees the command with "
-              "shard/show-hold.sh")
+    notice = "I'm waiting for confirmation of an earlier tool call."
     operator_notice = (f"Iter was stopped while tool call {call_number} ({tool_name}) was running. Its arguments: "
                        f"{mark['arguments'][:1000]}\nLook at whether its effect is there, then run: "
                        f"shard/resolve-tool-call.sh {request_deploy_id} {call_number} {mark['start']} ran\n"
                        f"or the same with did-not-run in place of ran.")
-    def send_notice():
-        announce_hold(notice, operator_notice)
+    def send_notice(answers_a_message=False):
+        announce_hold(notice, operator_notice, answers_a_message)
     try:
         return _wait_for_tool_call_statement(statement, send_notice)
     finally:
@@ -307,12 +304,15 @@ def _wait_for_tool_call_statement(statement, send_notice):
         if received:  # kept for the next step
             pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
             save_loop_state()
-            send_notice()
+            send_notice(answers_a_message=True)
 
 HOLD_FILE = "hold.txt"  # what the owner has to do to end the present hold; read with shard/show-hold.sh
+# Added to a hold notice that answers a message. The message is saved in loop_state.json before the notice is sent.
+SAVED_MESSAGE = " I've saved your message."
 
-def announce_hold(notice, operator_notice):
-    """Tells people that Iter is held, and tells the owner how to end it. The channels get the short notice. The
+def announce_hold(notice, operator_notice, answers_a_message):
+    """Tells people that Iter is held, and tells the owner how to end it. The channels get the short notice, in the
+    wording the owner approved on 2026-12-26. The
     command, with the request's ID and for a tool call its arguments, goes only to Iter's own terminal and to
     HOLD_FILE in the work directory: it is of use to the owner alone, and tool arguments may hold text that was
     not meant for every chat."""
@@ -321,7 +321,8 @@ def announce_hold(notice, operator_notice):
     tui.failure(operator_notice)
     for path in sorted(Path("channels").glob("*.py")):
         if not path.name.startswith("_"):
-            invoke_dynamic(path, "send", notice)  # a channel that cannot send reports an error, which is ignored
+            # a channel that cannot send reports an error, which is ignored
+            invoke_dynamic(path, "send", notice + (SAVED_MESSAGE if answers_a_message else ""))
 
 def end_hold():
     try:
