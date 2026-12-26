@@ -368,6 +368,17 @@ When you are finished for good, also revoke the key at OpenRouter.
     (`shard/create-owner-key.sh`, run once), which iter does not hold, and
     `show-records.sh` then shows `superseded by the owner`. If OpenRouter
     did serve the first request you pay for the step twice.
+- **iter's notice says it stopped while a tool call was running.** iter was
+  stopped (a restart, a crash, a power cut) between starting a tool call and
+  saving its result. It cannot tell whether the call took effect, and it
+  does not run `send`, `shell` or `python` a second time by itself: a
+  message could go out twice. Calls of the same answer that had finished
+  are not run again either; their results were saved. Look at whether the
+  call's effect is there (the message in the chat, the file, the commit),
+  then run the command from the notice,
+  `shard/resolve-tool-call.sh REQUEST CALL START ran` or with `did-not-run`
+  in place of `ran`. With `ran`, iter records the call as done with no
+  result and goes on. With `did-not-run`, iter runs it.
 - **The bridge log says `holding request ...`.** An earlier request has an
   `unknown` outcome and no supersede record, and iter has sent a later
   request anyway. The bridge sends no later request to the provider until a
