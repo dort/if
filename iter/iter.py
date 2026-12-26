@@ -264,6 +264,36 @@ def wait_for_supersede():
             return
         reason = None  # refused by the bridge
 
+def wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name):
+    """Called after a restart for a tool call that was marked as started and not as finished, when the tool is not
+    harmless to repeat. Iter does not run it again by itself: a message could be sent twice, a command could
+    run twice. It waits for the owner's tool-call record on chain (shard/resolve-tool-call.sh), answers every
+    incoming message with the notice, and returns the owner's statement, "ran" or "did-not-run"."""
+    global pending_event_append
+    statement = utils.owner_tool_call_watch(client, call_number, mark["start"])
+    notice = (f"[iter] Held: I stopped while tool call {call_number} ({tool_name}) was running and cannot tell whether "
+              f"it took effect. I do not run it again until the owner runs: shard/resolve-tool-call.sh "
+              f"{request_deploy_id} {call_number} {mark['start']} ran   (or did-not-run in place of ran)")
+    def send_notice():
+        for path in sorted(Path("channels").glob("*.py")):
+            if not path.name.startswith("_"):
+                invoke_dynamic(path, "send", notice)  # a channel that cannot send reports an error, which is ignored
+    send_notice()
+    while True:
+        try:
+            stated = statement()
+        except Exception as error:  # for example the node is unreachable: the next pass reads again
+            tui.failure(f"could not read the chain for the owner's statement: {type(error).__name__}: {error}")
+            stated = None
+        if stated:
+            return stated
+        time.sleep(1)
+        received, user_task = receive(experience, channel_errors)
+        if received:  # kept for the next step
+            pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
+            save_loop_state()
+            send_notice()
+
 def save_experience(experience):
     with open("experience.tmp", "w", encoding="utf-8") as file:
         json.dump(experience, file, ensure_ascii=False, indent=2)
@@ -472,10 +502,33 @@ while True:
             else:
                 tui.retry("No tool call returned; requesting one")
                 retry_message = [{"role": "user", "content": f"[YOUR PREVIOUS RESPONSE CONTAINED NO TOOL CALL AND WAS NOT DELIVERED. CALL AT LEAST ONE TOOL NOW. IF YOU INTENDED THIS CONTENT AS COMMUNICATION, USE send: {message.content!r}]"}]
-        experience += [{key: value for key, value in message.model_dump(exclude_none=True).items() if KEEP_REASONING_IN_EPISODE or key not in ("reasoning", "reasoning_details", "reasoning_content")}]
-        for tool_call in message.tool_calls:
+        # The marks in utils.TOOL_PROGRESS_FILE say which calls of this answer started and finished. After a
+        # restart the same answer is read from the chain again, and a call that finished is not run again.
+        request_deploy_id = utils.stored_request(client)[0]
+        tool_progress = utils.load_tool_progress(request_deploy_id)
+        # If Iter stopped after saving this step and before releasing its attempt, the history already ends
+        # with this answer and with the result of every call, exactly as the marks hold them.
+        saved_before_stop = (len(tool_progress) == len(message.tool_calls)
+                             and [(saved.get("tool_call_id"), saved.get("content")) for saved in experience[-len(tool_progress):]]
+                             == [(call.id, mark.get("content")) for call, mark in zip(message.tool_calls, tool_progress)])
+        if not saved_before_stop:
+            experience += [{key: value for key, value in message.model_dump(exclude_none=True).items() if KEEP_REASONING_IN_EPISODE or key not in ("reasoning", "reasoning_details", "reasoning_content")}]
+        for call_number, tool_call in enumerate([] if saved_before_stop else message.tool_calls):
             tool_name = tool_call.function.name
             failed = False
+            mark = tool_progress[call_number] if call_number < len(tool_progress) else None
+            if mark and mark["state"] == "started" and not utils.repeat_safe(tool_name, INOPS.get(tool_name, ("",))[0]):
+                # Iter stopped while this call was running. Whether it took effect is not known here.
+                if wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name) == "ran":
+                    mark = {"state": "finished", "tool": tool_name, "content": "Step " + get_current_time() + ": [OUTCOME NOT OBSERVED: Iter stopped while this call was running and did not see its result. The owner states that it ran.]"}
+                    tool_progress[call_number] = mark
+                    utils.save_tool_progress(request_deploy_id, tool_progress)
+            if mark and mark["state"] == "finished":
+                experience += [{"role": "tool", "tool_call_id": tool_call.id, "content": mark["content"]}]
+                tui.tool_call(tool_name, "(not run again after the restart)", mark["content"], False)
+                continue
+            tool_progress[call_number:] = [{"state": "started", "tool": tool_name, "start": os.urandom(8).hex()}]
+            utils.save_tool_progress(request_deploy_id, tool_progress)
             try:
                 tool_arguments = json.loads(tool_call.function.arguments)
             except json.JSONDecodeError as error:
@@ -500,7 +553,10 @@ while True:
             ret = str(ret)
             if len(ret) > MAX_TOOL_OUTPUT_CHARS:
                 ret = ret[:MAX_TOOL_OUTPUT_CHARS] + " [TRUNCATED]"
-            experience += [{"role": "tool", "tool_call_id": tool_call.id, "content": "Step " + get_current_time() + ": " + ret}]
+            content = "Step " + get_current_time() + ": " + ret
+            tool_progress[call_number] = {"state": "finished", "tool": tool_name, "content": content}
+            utils.save_tool_progress(request_deploy_id, tool_progress)
+            experience += [{"role": "tool", "tool_call_id": tool_call.id, "content": content}]
             tui.tool_call(tool_name, tool_arguments, ret, failed)
         history_checkpoint = len(experience) #tool calls succeeded, even on later exception we won't unroll them
         save_experience(experience)

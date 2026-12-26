@@ -20,6 +20,13 @@ It ends the wait for the answer to that request. Signed by iter, the reason name
 the rule of iter's loop that decided. Signed by the owner (chain_llm/supersede.py),
 the reason is "owner".
 
+Tool-call record, signed by the owner (chain_llm/owner_record.py):
+    {"kind": "tool-call", "request": <deploy ID of the request record>, "call": <integer>,
+     "start": <word>, "statement": "ran" or "did-not-run"}
+The owner's statement about a tool call that was running when iter stopped: the
+call at position `call` in the answer to the request, in the start that iter
+marked with `start`.
+
 Release record, signed by the bridge, one for each supersede record of iter's that
 names a held request:
     {"kind": "release", "request": <deploy ID of the request record>,
@@ -84,6 +91,16 @@ def supersede_record(request_deploy_id, reason):
     """The statement, by iter or by the owner, that the wait for the answer to a request is given up and iter
     may ask again for the same step. The bridge does not send a superseded request to the provider."""
     return {"kind": "supersede", "request": request_deploy_id, "reason": reason}
+
+
+TOOL_CALL_STATEMENTS = ("ran", "did-not-run")
+
+
+def tool_call_record(request_deploy_id, call, start, statement):
+    """The owner's statement about a tool call that was running when iter stopped."""
+    if statement not in TOOL_CALL_STATEMENTS:
+        raise ValueError(f"unknown statement {statement!r}")
+    return {"kind": "tool-call", "request": request_deploy_id, "call": call, "start": start, "statement": statement}
 
 
 def release_record(request_deploy_id, supersede_deploy_id, decision, rule):

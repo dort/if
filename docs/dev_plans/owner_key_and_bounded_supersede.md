@@ -68,7 +68,7 @@ outcome has no supersede record.
   request record of iter's matches, signs
   `{kind: "supersede", request: <full ID>, reason: "owner"}` with the
   owner key, saves the signed deploy in
-  `~/.config/iterfly/supersedes/<request ID>` before sending it, sends
+  `~/.config/iterfly/records/<request ID>` before sending it, sends
   it and waits for finalization. Run again for the same request, it
   sends the saved deploy and signs nothing new.
 

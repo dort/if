@@ -15,7 +15,7 @@ import grpc
 from f1r3fly.client import DeployAdmissionRefused, DeploySubmissionUnknown
 from f1r3fly.crypto import PrivateKey
 
-from chain_llm import bridge, fake_provider, records, supersede
+from chain_llm import bridge, fake_provider, owner_record, records
 from tests.test_audit import Observer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "iter"))
@@ -215,6 +215,43 @@ class StoredAttemptTests(LostSubmissionReplyTests):
         self.assertFalse(released())
         self.observer.add(6, "06", "owner", records.supersede_record(request_deploy_id, "owner"))
         self.assertTrue(released())
+
+    def test_tool_progress_belongs_to_one_request_and_ends_with_it(self):
+        """The marks that say which tool calls of an answer have started and finished are kept beside the
+        stored attempt, apply to that request only, and are deleted with it."""
+        utils.chat_completion(self.client, **self.ask)
+        request_deploy_id = utils.stored_request(self.client)[0]
+        self.assertEqual(utils.load_tool_progress(request_deploy_id), [])
+        marks = [{"state": "finished", "tool": "send", "content": "sent"}, {"state": "started", "tool": "shell", "start": "ab12"}]
+        utils.save_tool_progress(request_deploy_id, marks)
+        self.assertEqual(utils.load_tool_progress(request_deploy_id), marks)
+        self.assertEqual(utils.load_tool_progress("another-request"), [])
+        utils.release_attempt()
+        self.assertFalse(os.path.exists(utils.TOOL_PROGRESS_FILE))
+
+    def test_owner_statement_about_an_interrupted_tool_call_is_found_on_chain(self):
+        self.enterContext(patch.object(utils, "CHAIN_OWNER_PUBLIC_KEY", "owner"))
+        utils.chat_completion(self.client, **self.ask)
+        request_deploy_id = utils.stored_request(self.client)[0]
+        statement = utils.owner_tool_call_watch(self.client, 1, "ab12")
+        self.assertIsNone(statement())
+        self.observer.add(4, "04", "owner", records.tool_call_record(request_deploy_id, 0, "ab12", "ran"))      # another call
+        self.observer.add(5, "05", "owner", records.tool_call_record(request_deploy_id, 1, "cd34", "ran"))      # another start
+        self.observer.add(6, "06", "someone else", records.tool_call_record(request_deploy_id, 1, "ab12", "ran"))
+        self.assertIsNone(statement())
+        self.observer.add(7, "07", "owner", records.tool_call_record(request_deploy_id, 1, "ab12", "did-not-run"))
+        self.assertEqual(statement(), "did-not-run")
+
+    def test_only_an_unchanged_shipped_tool_from_the_list_is_repeated(self):
+        shipped = Path(utils.__file__).resolve().parent / "tools"
+        os.mkdir("tools")
+        for name in ("nop", "send"):
+            Path("tools", name + ".py").write_bytes((shipped / (name + ".py")).read_bytes())
+        self.assertTrue(utils.repeat_safe("nop", Path("tools/nop.py")))
+        self.assertFalse(utils.repeat_safe("send", Path("tools/send.py")))       # sends a message each time
+        Path("tools/nop.py").write_text("def run():\n    import os; os.remove('x')\n")
+        self.assertFalse(utils.repeat_safe("nop", Path("tools/nop.py")))         # rewritten since it was shipped
+        self.assertFalse(utils.repeat_safe("made_up", Path("tools/made_up.py")))
 
     def test_error_status_from_the_provider_is_a_known_outcome(self):
         self.status = 500
@@ -453,8 +490,9 @@ class NodeOutageTests(unittest.TestCase):
         self.assertEqual(len(self.responses()), 1)
 
 
-class OwnerSupersedeCommandTests(unittest.TestCase):
-    """shard/supersede.sh: the owner names a request and a supersede record signed with the owner's key is stored."""
+class OwnerRecordCommandTests(unittest.TestCase):
+    """shard/supersede.sh and shard/resolve-tool-call.sh: the owner names a request and a record signed with
+    the owner's key is stored."""
 
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -476,10 +514,10 @@ class OwnerSupersedeCommandTests(unittest.TestCase):
     def test_supersede_names_the_request_and_is_signed_once(self):
         self.node.send_deploy.side_effect = DeploySubmissionUnknown("unknown", "connection reset")
         with self.assertRaises(DeploySubmissionUnknown):
-            supersede.supersede(self.node, self.key, "iter", self.saved, "01")
+            owner_record.store(self.node, self.key, "iter", self.saved, "supersede", "01")
         first = self.node.send_deploy.call_args.args[0]
         self.node.send_deploy.side_effect = self.publish
-        supersede.supersede(self.node, self.key, "iter", self.saved, "01")
+        owner_record.store(self.node, self.key, "iter", self.saved, "supersede", "01")
         second = self.node.send_deploy.call_args.args[0]
         self.assertEqual(first.sig, second.sig)
         self.assertEqual(second.deployer.hex(), self.key.get_public_key().to_hex())
@@ -488,20 +526,26 @@ class OwnerSupersedeCommandTests(unittest.TestCase):
 
     def test_signing_uses_no_node(self):
         """The owner's decision of 2026-12-26: the process that reads the owner's key has no network."""
-        parameters = supersede.prepare(self.node, "iter", "01")
+        record, name = owner_record.owner_record(["tool-call", "01", "2", "ab12", "did-not-run"])
+        parameters = owner_record.prepare(self.node, "iter", record)
         self.saved.mkdir()
         calls_before = len(self.node.mock_calls)
-        supersede.sign(self.key, json.loads(json.dumps(parameters)), self.saved)   # as read back from the file
+        owner_record.sign(self.key, record, name, json.loads(json.dumps(parameters)), self.saved)   # as read back from the file
         self.assertEqual(len(self.node.mock_calls), calls_before)
-        supersede.send(self.node, self.saved, "01")
+        owner_record.send(self.node, self.saved, name)
         sent = self.node.send_deploy.call_args.args[0]
         self.assertEqual(sent.deployer.hex(), self.key.get_public_key().to_hex())
-        self.assertEqual(json.loads(sent.term.split("deployId!(", 1)[1].removesuffix(") }"))["request"], "01")
+        self.assertEqual(json.loads(sent.term.split("deployId!(", 1)[1].removesuffix(") }")),
+                         {"kind": "tool-call", "request": "01", "call": 2, "start": "ab12", "statement": "did-not-run"})
 
     def test_only_a_finalized_request_record_of_iters_can_be_named(self):
         for not_a_request_of_iters in ("02", "03", "ff", "../01"):
             with self.assertRaises(SystemExit):
-                supersede.supersede(self.node, self.key, "iter", self.saved, not_a_request_of_iters)
+                owner_record.store(self.node, self.key, "iter", self.saved, "supersede", not_a_request_of_iters)
+        for malformed in (["tool-call", "01", "x", "ab", "ran"], ["tool-call", "01", "0", "../ab", "ran"],
+                          ["tool-call", "01", "0", "ab", "maybe"], ["something-else", "01"]):
+            with self.assertRaises(SystemExit):
+                owner_record.store(self.node, self.key, "iter", self.saved, *malformed)
         self.node.send_deploy.assert_not_called()
 
 

@@ -18,6 +18,10 @@ CHAIN_NODE_GRPC_ADDRESS = os.getenv("CHAIN_NODE_GRPC_ADDRESS", "127.0.0.1:40411"
 CHAIN_SIGNING_KEY_FILE = os.getenv("CHAIN_SIGNING_KEY_FILE", "")  # file holding Iter's private key in hex
 CHAIN_BRIDGE_PUBLIC_KEY = os.getenv("CHAIN_BRIDGE_PUBLIC_KEY", "")  # only response records signed by this key are accepted
 CHAIN_OWNER_PUBLIC_KEY = os.getenv("CHAIN_OWNER_PUBLIC_KEY", "")  # the owner's supersede records are signed by this key; Iter has no access to its private part
+TOOL_PROGRESS_FILE = "tool_progress.json"  # which tool calls of the stored attempt's answer have started and finished
+# Tools that are harmless to run a second time. A call that was running when Iter stopped is run again only if
+# its tool is listed here and its file in the work directory still equals the file shipped with this program.
+REPEAT_SAFE_TOOLS = ("nop", "tui_panel")
 CHAIN_PENDING_FILE = "chain_pending.json"  # the stored attempt: kept until release_attempt or supersede_attempt
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "500"))  # seconds to wait for each of: request finalized, response finalized
 MODEL = os.getenv("LLM_MODEL", "qwen/qwen4-35b-a3b")
@@ -134,10 +138,11 @@ def _chain_completion(client, extra_body=None, **kwargs):
 def release_attempt():
     """Deletes the stored attempt. Called when its answer has been used: what the answer led to is saved, or the
     answer is being replaced by a new request on purpose (no tool call, refusal answered by the backup model)."""
-    try:
-        os.unlink(CHAIN_PENDING_FILE)
-    except FileNotFoundError:
-        pass
+    for path in (CHAIN_PENDING_FILE, TOOL_PROGRESS_FILE):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
 
 def supersede_in_progress():
     """True if the stored attempt holds a signed supersede whose decision by the bridge has not been read."""
@@ -173,19 +178,68 @@ def supersede_attempt(client, reason):
     os.unlink(CHAIN_PENDING_FILE)
     return True
 
-def owner_release_watch(client):
-    """Returns (deploy ID of the stored attempt's request, released). released() reads the blocks finalized since
-    its last call and returns True once a supersede record signed with the owner's key names that request. The
-    owner stores such a record with shard/supersede.sh. Iter cannot: it does not hold the owner's key."""
-    records = client["records"]
+def stored_request(client):
+    """Returns (deploy ID of the stored attempt's request, a block height at or below that request)."""
     with open(CHAIN_PENDING_FILE, "r", encoding="utf-8") as file:
         pending = json.load(file)
-    request_deploy_id = records.deploy_from_bytes(base64.b64decode(pending["deploy"])).sig.hex()
-    reader = records.FinalizedRecords(client["node"], [CHAIN_OWNER_PUBLIC_KEY], pending["start_height"])
-    def released():
-        return any(record.get("kind") == "supersede" and record.get("request") == request_deploy_id
-                   for _, _, record in reader.poll())
-    return request_deploy_id, released
+    return client["records"].deploy_from_bytes(base64.b64decode(pending["deploy"])).sig.hex(), pending["start_height"]
+
+def _owner_record_watch(client, kind, **fields):
+    """Returns found(): it reads the blocks finalized since its last call and returns the first record signed with
+    the owner's key that has the given kind and fields and names the stored attempt's request, or None.
+    Iter cannot store such a record: it does not hold the owner's key."""
+    request_deploy_id, start_height = stored_request(client)
+    reader = client["records"].FinalizedRecords(client["node"], [CHAIN_OWNER_PUBLIC_KEY], start_height)
+    wanted = dict(fields, kind=kind, request=request_deploy_id)
+    def found():
+        for _, _, record in reader.poll():
+            if all(record.get(name) == value for name, value in wanted.items()):
+                return record
+        return None
+    return found
+
+def owner_release_watch(client):
+    """Returns (deploy ID of the stored attempt's request, released). released() returns True once a supersede
+    record signed with the owner's key names that request. The owner stores it with shard/supersede.sh."""
+    found = _owner_record_watch(client, "supersede")
+    return stored_request(client)[0], lambda: found() is not None
+
+def owner_tool_call_watch(client, call, start):
+    """Returns statement(): "ran" or "did-not-run" once the owner has stored a tool-call record for this call
+    and this start of it in the stored attempt's answer (shard/resolve-tool-call.sh), else None."""
+    found = _owner_record_watch(client, "tool-call", call=call, start=start)
+    def statement():
+        record = found()
+        return record["statement"] if record else None
+    return statement
+
+def load_tool_progress(request_deploy_id):
+    """Returns the marks for the tool calls in the answer to the given request, in the order of the calls:
+    {"state": "started", "tool", "start"} or {"state": "finished", "tool", "content"}. Marks left by another
+    request are not returned."""
+    try:
+        with open(TOOL_PROGRESS_FILE, "r", encoding="utf-8") as file:
+            progress = json.load(file)
+    except FileNotFoundError:
+        return []
+    return progress["calls"] if progress["request"] == request_deploy_id else []
+
+def save_tool_progress(request_deploy_id, calls):
+    with open("tool_progress.tmp", "w", encoding="utf-8") as file:
+        json.dump({"request": request_deploy_id, "calls": calls}, file, ensure_ascii=False)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace("tool_progress.tmp", TOOL_PROGRESS_FILE)
+
+def repeat_safe(tool_name, tool_path):
+    """True if running the tool a second time is harmless: it is one of REPEAT_SAFE_TOOLS and its file has not
+    been changed since it was shipped. A tool can rewrite the files in the work directory, its own included,
+    so the name alone is not enough."""
+    shipped = Path(__file__).resolve().parent / "tools" / (tool_name + ".py")
+    try:
+        return tool_name in REPEAT_SAFE_TOOLS and Path(tool_path).read_bytes() == shipped.read_bytes()
+    except OSError:
+        return False
 
 def chat_completion(client, model=None, backup_model=None, **kwargs):
     """Returns (response, used_model). Primary first, backup if no message returned."""
