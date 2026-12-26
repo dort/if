@@ -79,9 +79,9 @@ class Observer:
         return [h for h, b in self.blocks.items() if below and b.blockInfo.blockNumber == max(below)]
 
     def last_finalized_block(self):
-        height = max(b.blockInfo.blockNumber for b in self.blocks.values())
+        height = max(b.blockInfo.blockNumber for b in self.blocks.values()) + 1
         return pb.BlockInfo(blockInfo=pb.LightBlockInfo(
-            blockHash=self.LAST_FINALIZED, blockNumber=height, isFinalized=True, parentsHashList=self._parents(height + 1)))
+            blockHash=self.LAST_FINALIZED, blockNumber=height, isFinalized=True, parentsHashList=self._parents(height)))
 
     def show_block(self, block_hash):
         if block_hash in self.unserved:

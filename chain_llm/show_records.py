@@ -33,8 +33,7 @@ def main():
     reader = records.FinalizedRecords(observer, [arguments.iter_public_key, arguments.bridge_public_key,
                                                  arguments.owner_public_key], arguments.start_height)
     found = reader.poll()
-    # Below next_height every block was read and none held a deploy still waiting for finalization.
-    found_through = reader.next_height - 1
+    found_through = reader.newest_height
     responses = {}  # request deploy ID -> [(response deploy ID, record)]; more than one is a conflict
     for deploy_id, signer, record in found:
         if signer == arguments.bridge_public_key and record.get("kind") == "response":
@@ -86,9 +85,13 @@ def main():
                                 f"which is not among the finalized requests read")
     print(f"{len(requests)} request records, {unanswered} without a response record, "
           f"read from block {arguments.start_height} through block {found_through}")
-    if found_through < observer.show_blocks(1)[0].blockNumber - 5:
-        print(f"INCOMPLETE: the node does not serve a block at or below height {reader.next_height}. Blocks it has "
-              f"deleted cannot be listed, so records at or below that height are missing from this listing.")
+    if reader.unserved_blocks:
+        print(f"INCOMPLETE: the node does not serve {reader.unserved_blocks} block(s) between block "
+              f"{arguments.start_height} and block {found_through}. Blocks it has deleted cannot be listed, so "
+              f"their records, and those of blocks reachable only through them, are missing from this listing.")
+    elif reader.next_height <= found_through:
+        print(f"INCOMPLETE: a deploy in a block at height {reader.next_height} has no final status yet. "
+              f"Run the listing again in a minute.")
     for problem in problems:
         print("INCONSISTENT: " + problem)
     return 1 if problems else 0

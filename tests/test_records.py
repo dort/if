@@ -27,7 +27,7 @@ class IncompleteReadTests(unittest.TestCase):
         self.assertEqual(reader.next_height, 1)
         observer.unserved.clear()
         self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["02"])
-        self.assertEqual(reader.next_height, 4)
+        self.assertEqual(reader.next_height, 5)
         self.assertEqual(reader.lowest_read, 1)
 
     def test_saved_height_does_not_pass_blocks_below_one_the_node_does_not_serve(self):
@@ -38,17 +38,17 @@ class IncompleteReadTests(unittest.TestCase):
         observer.add(5, "05", "nobody", {"kind": "other"})
         reader = records.FinalizedRecords(observer, ["iter"], 5)
         reader.poll()
-        self.assertEqual(reader.next_height, 6)
-        observer.add(6, "06", "iter", REQUEST)                       # a request, far below what comes next
-        for height in range(7, 40):
+        self.assertEqual(reader.next_height, 7)
+        observer.add(7, "07", "iter", REQUEST)                       # a request, far below what comes next
+        for height in range(8, 40):
             block = observer.add(height, f"{height:02x}ff", "nobody", {"kind": "other"})
             if height == 30:
                 observer.unserved.add(block.blockInfo.blockHash)
         self.assertEqual(reader.poll(), [])
-        self.assertEqual(reader.next_height, 6)                      # everything from 6 up may still be unread
+        self.assertEqual(reader.next_height, 7)                      # everything from 7 up may still be unread
         restarted = records.FinalizedRecords(observer, ["iter"], reader.next_height)
         observer.unserved.clear()
-        self.assertEqual([deploy_id for deploy_id, _, _ in restarted.poll()], ["06"])
+        self.assertEqual([deploy_id for deploy_id, _, _ in restarted.poll()], ["07"])
 
 
 class LaggingNodeTests(unittest.TestCase):
@@ -69,13 +69,13 @@ class LaggingNodeTests(unittest.TestCase):
             observer.add(height, f"{height:02x}", "nobody", {"kind": "other"})
         reader = records.FinalizedRecords(observer, ["iter"], 1)
         reader.poll()
-        self.assertEqual(reader.next_height, 6)
+        self.assertEqual(reader.next_height, 7)
         behind = Observer()                                   # the same node after a restart, not caught up yet
         behind.add(1, "01", "nobody", {"kind": "other"})
         behind.add(2, "02", "nobody", {"kind": "other"})
         reader.client = behind
         self.assertEqual(reader.poll(), [])
-        self.assertEqual(reader.next_height, 6)
+        self.assertEqual(reader.next_height, 7)
 
 
 class SiblingBlockTests(unittest.TestCase):
@@ -108,7 +108,7 @@ class UnreadyDeployTests(unittest.TestCase):
         self.assertEqual(reader.next_height, 1)
         observer.states["01"].state = pb.DEPLOY_STATE_FINALIZED
         self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["01"])
-        self.assertEqual(reader.next_height, 2)
+        self.assertEqual(reader.next_height, 3)
 
     def test_finalized_deploy_whose_record_is_not_readable_yet_is_read_again(self):
         observer = Observer()
@@ -126,7 +126,7 @@ class UnreadyDeployTests(unittest.TestCase):
         observer.add(1, "01", "iter", REQUEST, state=pb.DEPLOY_STATE_FAILED)
         reader = records.FinalizedRecords(observer, ["iter"], 1)
         self.assertEqual(reader.poll(), [])
-        self.assertEqual(reader.next_height, 2)
+        self.assertEqual(reader.next_height, 3)
 
 
 class ListingTests(unittest.TestCase):
@@ -147,7 +147,7 @@ class ListingTests(unittest.TestCase):
     def test_one_request_one_response(self):
         status, text = self.listing()
         self.assertEqual(status, 0)
-        self.assertIn("1 request records, 0 without a response record, read from block 1 through block 2", text)
+        self.assertIn("1 request records, 0 without a response record, read from block 1 through block 3", text)
         self.assertNotIn("INCONSISTENT", text)
 
     def test_supersede_records_name_who_signed_them(self):
@@ -159,6 +159,22 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("superseded by iter (reason blocked-user-task); iter's supersede refused by the bridge "
                       "(one-per-step); the owner (reason owner), response", text)
+
+    def test_blocks_the_node_does_not_serve_are_counted(self):
+        """Seen on the live shard on 2026-12-26: the node had deleted some old blocks before block deletion
+        was switched off. The listing said it had read "through block 21788", one below its start, though it
+        had read 695 requests up to the newest block."""
+        deleted = [block_hash for block_hash, block in self.observer.blocks.items() if block.blockInfo.blockNumber == 1]
+        self.observer.unserved.update(deleted)                 # everything below the start height is deleted
+        self.observer.add(3, "03", "iter", records.request_record("test-session", 2, b"{}"))
+        _, text = self.listing("--start-height", "2")
+        self.assertIn("1 request records, 1 without a response record, read from block 2 through block 4", text)
+        self.assertNotIn("INCOMPLETE", text)
+        in_range = self.observer.add(4, "04", "nobody", {"kind": "other"}).blockInfo.blockHash
+        self.observer.add(5, "05", "nobody", {"kind": "other"})
+        self.observer.unserved.add(in_range)                   # a block inside the range is not served
+        _, text = self.listing("--start-height", "2")
+        self.assertIn("INCOMPLETE: the node does not serve 1 block(s) between block 2 and block 6", text)
 
     def test_two_responses_to_one_request_are_both_shown_and_flagged(self):
         """Reproduced by Codex: the listing kept one response per request and showed a clean result."""

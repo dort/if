@@ -507,19 +507,19 @@ class NodeOutageTests(unittest.TestCase):
             self.observer.add(height, f"{height:02x}00", "someone else", {})
         self.run_passes(1)
         saved = int((self.options.state_dir / "next_height").read_text())
-        self.assertEqual(saved, 60)
+        self.assertEqual(saved, 61)
         whole_chain = dict(self.observer.blocks)
         self.observer.blocks = {h: b for h, b in whole_chain.items() if b.blockInfo.blockNumber <= 45}
         self.bridge.lock.close()
         self.bridge = bridge.Bridge(self.options)             # restarts while its node is back at height 45
         self.run_passes(2)
-        self.assertEqual(self.bridge.chain.lowest_read, 40)   # nothing was read, also not the stretch from 40 to 45
+        self.assertEqual(self.bridge.chain.lowest_read, 41)   # nothing was read, also not the stretch from 41 to 45
         self.assertEqual(int((self.options.state_dir / "next_height").read_text()), saved)
         self.observer.blocks = whole_chain                    # the node has caught up
         self.observer.add_on_top("0b", "iter", records.request_record("other-session", 1, b"{}"))
         self.run_passes(1)
         self.assertEqual(self.provider.call_count, 2)
-        self.assertEqual(self.bridge.chain.lowest_read, 40)   # the overlap was read again once the node was back
+        self.assertEqual(self.bridge.chain.lowest_read, 41)   # the overlap was read again once the node was back
 
     def test_held_request_is_served_after_a_restart_many_blocks_later(self):
         """Found by Codex in review: the saved reading height passed a held request, and a restart

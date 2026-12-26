@@ -207,6 +207,8 @@ class FinalizedRecords:
         self.lowest_read = from_height
         self._settled_blocks = set()
         self._unsettled = set()  # hashes of blocks to ask for again: not served, or without a final deploy status
+        self.unserved_blocks = 0  # how many blocks the node did not serve in the latest poll
+        self.newest_height = None  # height of the node's last finalized block in the latest poll
 
     def poll(self):
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
@@ -218,7 +220,8 @@ class FinalizedRecords:
             return []
         in_range = newest.blockInfo.blockNumber >= self.from_height
         blocks, unserved, waiting = ({newest.blockInfo.blockHash: newest} if in_range else {}), set(), {}
-        to_visit = (list(newest.blockInfo.parentsHashList) if in_range else []) + list(self._unsettled)
+        above_floor = newest.blockInfo.blockNumber > self.from_height
+        to_visit = (list(newest.blockInfo.parentsHashList) if above_floor else []) + list(self._unsettled)
         while to_visit:
             block_hash = to_visit.pop()
             if block_hash in self._settled_blocks or block_hash in blocks or block_hash in unserved:
@@ -233,7 +236,10 @@ class FinalizedRecords:
             if block.blockInfo.blockNumber < self.from_height:
                 continue
             blocks[block_hash] = block
-            to_visit += block.blockInfo.parentsHashList
+            if block.blockInfo.blockNumber > self.from_height:
+                # A parent lies below its child. The parents of a block at from_height are below the range
+                # and are not asked for: a node that has deleted old blocks could not serve them.
+                to_visit += block.blockInfo.parentsHashList
         found = []
         for block_hash, block in sorted(blocks.items(), key=lambda item: item[1].blockInfo.blockNumber):
             if block_hash in self._settled_blocks:
@@ -244,6 +250,7 @@ class FinalizedRecords:
                 waiting[block_hash] = block.blockInfo.blockNumber
         self.lowest_read = min([block.blockInfo.blockNumber for block in blocks.values()] + [self.next_height])
         self._unsettled = set(waiting) | unserved
+        self.unserved_blocks, self.newest_height = len(unserved), newest.blockInfo.blockNumber
         # A block that was not served hides its ancestors, and how far down they reach is not known. Then
         # next_height stays where it was: below it every block had been read before this poll.
         self.next_height = min(list(waiting.values()) + [self.next_height if unserved else newest.blockInfo.blockNumber + 1])
