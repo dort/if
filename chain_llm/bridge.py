@@ -178,11 +178,16 @@ class Bridge:
     def reader_from_saved_height(self):
         height_file = self.state / "next_height"
         if height_file.exists():
-            from_height = max(self.start_height, int(height_file.read_text()) - RESCAN_OVERLAP_BLOCKS)
+            saved_height = int(height_file.read_text())
+            from_height = max(self.start_height, saved_height - RESCAN_OVERLAP_BLOCKS)
         else:
-            from_height = self.start_height
+            saved_height = from_height = self.start_height
+        # The reader starts RESCAN_OVERLAP_BLOCKS below the saved height. While the node's last finalized
+        # block is still below the saved height (the node is restarting and has not caught up), a request
+        # in that stretch can be visible before the response that answers it. The reader returns nothing
+        # until the node is back at the height this bridge had read through.
         return records.FinalizedRecords(self.client, [self.iter_public_key, self.owner_public_key, self.public_key],
-                                        from_height)
+                                        from_height, read_through=saved_height)
 
     def run(self):
         while True:

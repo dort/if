@@ -183,6 +183,10 @@ class FinalizedRecords:
     has read, or blocks below `from_height`. A block is read when it has become an
     ancestor of a finalized block, whenever it reached the node.
 
+    A node that is restarting can report a last finalized block below the
+    heights it reported before. A poll made then returns nothing and changes
+    nothing.
+
     `next_height` is the lowest block height that may still hold an undelivered
     record, as far as this reader can tell. A caller that saves it and passes it
     back as `from_height` after a restart is given every record at or above that
@@ -192,11 +196,14 @@ class FinalizedRecords:
     record that poll returned lies at or above it.
     """
 
-    def __init__(self, client, signers, from_height):
+    def __init__(self, client, signers, from_height, read_through=None):
         self.client = client
         self.signers = set(signers)
         self.from_height = from_height
-        self.next_height = from_height
+        # read_through: a height the caller had read through before it restarted, at or above from_height.
+        # Below it every block was read then, so it is where next_height starts, and no record is returned
+        # until the node's last finalized block has reached it. Blocks from from_height up are read again.
+        self.next_height = from_height if read_through is None else read_through
         self.lowest_read = from_height
         self._settled_blocks = set()
         self._unsettled = set()  # hashes of blocks to ask for again: not served, or without a final deploy status
@@ -204,8 +211,14 @@ class FinalizedRecords:
     def poll(self):
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
         newest = self.client.last_finalized_block()
-        blocks, unserved, waiting = {newest.blockInfo.blockHash: newest}, set(), {}
-        to_visit = list(newest.blockInfo.parentsHashList) + list(self._unsettled)
+        if newest.blockInfo.blockNumber + 1 < self.next_height:
+            # The node's last finalized block lies below what this reader has covered, or below the height
+            # its caller had read through: the node is restarting and has not caught up. Nothing is read
+            # and nothing changes until it has.
+            return []
+        in_range = newest.blockInfo.blockNumber >= self.from_height
+        blocks, unserved, waiting = ({newest.blockInfo.blockHash: newest} if in_range else {}), set(), {}
+        to_visit = (list(newest.blockInfo.parentsHashList) if in_range else []) + list(self._unsettled)
         while to_visit:
             block_hash = to_visit.pop()
             if block_hash in self._settled_blocks or block_hash in blocks or block_hash in unserved:

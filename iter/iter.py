@@ -610,16 +610,21 @@ while True:
         utils.release_attempt()  # only now: a stop before the save reads the same answer from the chain again
         autonomous_steps = 0 if user_task else autonomous_steps + 1
         called_nop = any(call.function.name == "nop" for call in message.tool_calls)
+        pause = called_nop or post_task_mode or autonomous_steps >= MAX_FAST_STEPS
         if called_nop:
             new_burst, autonomous_steps = True, 0
-            pending_event_append = slow_wait_for_input(experience, channel_errors)
-        elif post_task_mode or autonomous_steps >= MAX_FAST_STEPS:
+        elif pause:
             # Self-chosen work (no user task since the last nop) pauses after every step. Work on a user task
             # pauses only after MAX_FAST_STEPS steps without new input.
             autonomous_steps = 0
-            pending_event_append = slow_wait_for_input(experience, channel_errors)
         automatic_supersedes = 0
+        # Saved before the pause, which can last SLOW_STEP_DELAY seconds. A loop stopped during the pause and
+        # started again must know that this step is complete: after nop the user's task has ended, and the
+        # step's one automatic supersede is available again (found by Codex in review).
         save_loop_state()
+        if pause:
+            pending_event_append = slow_wait_for_input(experience, channel_errors)
+            save_loop_state()
         consecutive_errors = 0
     except KeyboardInterrupt:
         tui.stopped()

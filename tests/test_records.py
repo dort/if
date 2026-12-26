@@ -51,6 +51,33 @@ class IncompleteReadTests(unittest.TestCase):
         self.assertEqual([deploy_id for deploy_id, _, _ in restarted.poll()], ["06"])
 
 
+class LaggingNodeTests(unittest.TestCase):
+    """Found by Codex in review. A node that is restarting can report a last finalized block far below the
+    height the reader was told to start from. The reader took that block in without looking at its height
+    and set next_height just above it, so a caller read old records again and saved a lower height."""
+
+    def test_last_finalized_block_below_the_starting_height_is_not_read(self):
+        observer = Observer()
+        observer.add(10, "0a", "iter", REQUEST)
+        reader = records.FinalizedRecords(observer, ["iter"], 71)
+        self.assertEqual(reader.poll(), [])
+        self.assertEqual(reader.next_height, 71)
+
+    def test_node_that_falls_behind_what_was_read_changes_nothing(self):
+        observer = Observer()
+        for height in range(1, 6):
+            observer.add(height, f"{height:02x}", "nobody", {"kind": "other"})
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        reader.poll()
+        self.assertEqual(reader.next_height, 6)
+        behind = Observer()                                   # the same node after a restart, not caught up yet
+        behind.add(1, "01", "nobody", {"kind": "other"})
+        behind.add(2, "02", "nobody", {"kind": "other"})
+        reader.client = behind
+        self.assertEqual(reader.poll(), [])
+        self.assertEqual(reader.next_height, 6)
+
+
 class SiblingBlockTests(unittest.TestCase):
     """Seen on the live shard on 2026-12-26: a finalized request record in block 51339 was never delivered to
     the bridge, and iter waited for hours. Every validator proposes a block at each height. The block with
