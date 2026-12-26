@@ -205,3 +205,47 @@ once, then `shard/up.sh bridge` and `shard/enter-provider-key.sh`, then
   machine loses it; a copy kept elsewhere is the owner's choice.
 - The fixed reply goes out through the relay, which still sends to the
   chat the most recent message came from.
+
+## Changes after review (2026-12-26)
+
+Codex reviewed this plan (`dort/f1t3r`,
+`docs/handoffs/claude_and_iterfly_bounded_repeat_review_by_codex.md`).
+The owner then decided the three points put to them. Where this section
+differs from the text above, this section stands.
+
+- **The per-step rule in section 2 was wrong.** An answer with no tool
+  call does not end a step: the loop asks again in the same step. So
+  "no two automatic releases in a row without an answered request
+  between them" can allow two in one step. The owner's rule now: after
+  an automatic release is honoured, no further automatic release is
+  honoured until the bridge has stored an answered response with HTTP
+  status 200 whose first choice contains at least one tool call. In
+  `iter/iter.py` that is the only way the loop's inner request loop
+  ends without an error, so it is the step boundary. A change to the
+  loop that ends a step in another way must change the bridge's rule in
+  the same commit.
+- **"Five per day" is a rolling 24 hours**, as drafted.
+- **The owner's key is read only in a container with no network**, and
+  the containers with a network never read it. `chain_llm/supersede.py`
+  is three steps (prepare, sign, send) and `shard/supersede.sh` runs
+  each in its own container. `shard/create-owner-key.sh` already
+  generated the key in a container with no network.
+- **The bounds live in a record on chain signed with the owner's key**
+  (option C), each naming the one it replaces, and the list of tools
+  that are safe to run twice lives there too, outside the tools' own
+  files.
+- Accepted from the review for step 2: the bridge holds on `rejected`
+  as well as `unknown`; the bridge writes a record of each release it
+  honours before clearing the hold, and iter keeps its stored attempt
+  until it reads that record; two proposals for the last daily slot and
+  a restart after an answer without a tool call are tested.
+- Accepted for step 3: tool revisions pinned at "started" and compared
+  on resume; an owner resolution names the request, the call position,
+  the tool revision and the particular start, and is used once; "ran"
+  is recorded as the owner's statement with no return value.
+
+Found while testing step 1: `prepare` reads the block that holds the
+request. A node that deletes old blocks cannot serve it once the block
+is about 335 heights old; the test shard is such a node. The live
+shard's nodes keep every block (`conf/keep-all-blocks.conf`), so the
+owner can release a request of any age there.

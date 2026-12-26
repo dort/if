@@ -90,13 +90,23 @@ def record_term(record):
     return "new deployId(`rho:system:deployId`) in { deployId!({%s}) }" % ", ".join(fields)
 
 
+def signing_parameters(client, record):
+    """Returns what a deploy that stores `record` needs from the node before it can be signed:
+    (phlo price, phlo limit, newest block number)."""
+    term = record_term(record)
+    price, limit = client.resolve_deploy_phlo(None, PHLO_BASE + PHLO_PER_TERM_CHARACTER * len(term))
+    return price, limit, client.show_blocks(1)[0].blockNumber
+
+
+def sign_record_offline(key, record, price, limit, latest_block_number):
+    """Returns a signed deploy that stores `record`, without contacting a node."""
+    return create_deploy_data(key, record_term(record), price, limit, latest_block_number, shard_id=SHARD_ID)
+
+
 def sign_record(client, key, record):
     """Returns a signed deploy that stores `record`. Sending it is a separate step
     so that the caller can save the signed deploy first and resend the same one."""
-    term = record_term(record)
-    price, limit = client.resolve_deploy_phlo(None, PHLO_BASE + PHLO_PER_TERM_CHARACTER * len(term))
-    latest_block_number = client.show_blocks(1)[0].blockNumber
-    return create_deploy_data(key, term, price, limit, latest_block_number, shard_id=SHARD_ID)
+    return sign_record_offline(key, record, *signing_parameters(client, record))
 
 
 def deploy_from_bytes(data):

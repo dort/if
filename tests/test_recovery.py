@@ -377,8 +377,20 @@ class OwnerSupersedeCommandTests(unittest.TestCase):
         record = json.loads(second.term.split("deployId!(", 1)[1].removesuffix(") }"))
         self.assertEqual(record, {"kind": "supersede", "request": "01", "reason": "owner"})
 
+    def test_signing_uses_no_node(self):
+        """The owner's decision of 2026-12-26: the process that reads the owner's key has no network."""
+        parameters = supersede.prepare(self.node, "iter", "01")
+        self.saved.mkdir()
+        calls_before = len(self.node.mock_calls)
+        supersede.sign(self.key, json.loads(json.dumps(parameters)), self.saved)   # as read back from the file
+        self.assertEqual(len(self.node.mock_calls), calls_before)
+        supersede.send(self.node, self.saved, "01")
+        sent = self.node.send_deploy.call_args.args[0]
+        self.assertEqual(sent.deployer.hex(), self.key.get_public_key().to_hex())
+        self.assertEqual(json.loads(sent.term.split("deployId!(", 1)[1].removesuffix(") }"))["request"], "01")
+
     def test_only_a_finalized_request_record_of_iters_can_be_named(self):
-        for not_a_request_of_iters in ("02", "03", "ff"):
+        for not_a_request_of_iters in ("02", "03", "ff", "../01"):
             with self.assertRaises(SystemExit):
                 supersede.supersede(self.node, self.key, "iter", self.saved, not_a_request_of_iters)
         self.node.send_deploy.assert_not_called()
