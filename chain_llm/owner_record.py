@@ -12,7 +12,7 @@ There are two:
         Settles a tool call that was running when iter stopped. Iter cannot know
         whether the call took effect, and holds instead of running it a second
         time. CALL is the position of the call in the answer to REQUEST, and
-        START identifies that one start of it; iter's notice gives all three.
+        START identifies that one start of it; shard/show-hold.sh prints all three.
         "ran": iter records the call as done, with no result, and goes on.
         "did-not-run": iter runs the call.
 
@@ -75,7 +75,7 @@ def prepare(client, iter_public_key, record):
     request_deploy_id = record["request"]
     status = client.deploy_finalization_status(request_deploy_id)
     if status.state != records.DEPLOY_STATE_FINALIZED:
-        sys.exit(f"No finalized deploy has the ID {request_deploy_id}. Give the full ID as iter's notice prints it.")
+        sys.exit(f"No finalized deploy has the ID {request_deploy_id}. Give the full ID as shard/show-hold.sh prints it.")
     block_hash = status.latestBlockHash.hex()
     signers = [deploy.deployer for deploy in client.show_block(block_hash).deploys if deploy.sig == request_deploy_id]
     named = records.read_record(client, request_deploy_id, block_hash)

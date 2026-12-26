@@ -213,8 +213,10 @@ def wait_for_supersede():
     without a model call."""
     global pending_event_append, automatic_supersedes
     request_deploy_id, owner_released = utils.owner_release_watch(client)
-    notice = (f"[iter] Held: a model request has an unknown outcome on chain, and I make no model call until the "
-              f"owner runs: shard/supersede.sh {request_deploy_id}")
+    notice = ("[iter] Held: a model request of mine has an unknown outcome on chain, and I make no model call until "
+              "the owner releases it. The owner sees the command with shard/show-hold.sh")
+    operator_notice = (f"A model request has an unknown outcome on chain. Iter makes no model call until the owner "
+                       f"runs: shard/supersede.sh {request_deploy_id}")
     def released_by_owner():
         try:
             return owner_released()
@@ -222,9 +224,7 @@ def wait_for_supersede():
             tui.failure(f"could not read the chain for the owner's supersede: {type(error).__name__}: {error}")
             return False
     def send_notice():
-        for path in sorted(Path("channels").glob("*.py")):
-            if not path.name.startswith("_"):
-                invoke_dynamic(path, "send", notice)  # a channel that cannot send reports an error, which is ignored
+        announce_hold(notice, operator_notice)
     def supersede(reason):
         while True:
             try:
@@ -238,6 +238,13 @@ def wait_for_supersede():
     if released_by_owner():  # stored while Iter was not running
         utils.release_attempt()
         return
+    try:
+        return _wait_for_supersede(request_deploy_id, released_by_owner, send_notice, supersede)
+    finally:
+        end_hold()
+
+def _wait_for_supersede(request_deploy_id, released_by_owner, send_notice, supersede):
+    global pending_event_append, automatic_supersedes
     if utils.supersede_in_progress():  # Iter stopped after signing a supersede and before reading the bridge's decision
         if supersede(None):
             return
@@ -274,14 +281,22 @@ def wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name
     incoming message with the notice, and returns the owner's statement, "ran" or "did-not-run"."""
     global pending_event_append
     statement = utils.owner_tool_call_watch(client, call_number, mark["start"])
-    notice = (f"[iter] Held: I stopped while tool call {call_number} ({tool_name}) was running and cannot tell whether "
-              f"it took effect. Its arguments: {mark['arguments'][:300]}  I do not run it again until the owner runs: "
-              f"shard/resolve-tool-call.sh {request_deploy_id} {call_number} {mark['start']} ran   "
-              f"(or did-not-run in place of ran)")
+    notice = (f"[iter] Held: I was stopped while a tool call ({tool_name}) was running and cannot tell whether it took "
+              "effect. I do not run it again until the owner says whether it ran. The owner sees the command with "
+              "shard/show-hold.sh")
+    operator_notice = (f"Iter was stopped while tool call {call_number} ({tool_name}) was running. Its arguments: "
+                       f"{mark['arguments'][:1000]}\nLook at whether its effect is there, then run: "
+                       f"shard/resolve-tool-call.sh {request_deploy_id} {call_number} {mark['start']} ran\n"
+                       f"or the same with did-not-run in place of ran.")
     def send_notice():
-        for path in sorted(Path("channels").glob("*.py")):
-            if not path.name.startswith("_"):
-                invoke_dynamic(path, "send", notice)  # a channel that cannot send reports an error, which is ignored
+        announce_hold(notice, operator_notice)
+    try:
+        return _wait_for_tool_call_statement(statement, send_notice)
+    finally:
+        end_hold()
+
+def _wait_for_tool_call_statement(statement, send_notice):
+    global pending_event_append
     send_notice()
     while True:
         try:
@@ -297,6 +312,26 @@ def wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name
             pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
             save_loop_state()
             send_notice()
+
+HOLD_FILE = "hold.txt"  # what the owner has to do to end the present hold; read with shard/show-hold.sh
+
+def announce_hold(notice, operator_notice):
+    """Tells people that Iter is held, and tells the owner how to end it. The channels get the short notice. The
+    command, with the request's ID and for a tool call its arguments, goes only to Iter's own terminal and to
+    HOLD_FILE in the work directory: it is of use to the owner alone, and tool arguments may hold text that was
+    not meant for every chat."""
+    with open(HOLD_FILE, "w", encoding="utf-8") as file:
+        file.write(operator_notice + "\n")
+    tui.failure(operator_notice)
+    for path in sorted(Path("channels").glob("*.py")):
+        if not path.name.startswith("_"):
+            invoke_dynamic(path, "send", notice)  # a channel that cannot send reports an error, which is ignored
+
+def end_hold():
+    try:
+        os.unlink(HOLD_FILE)
+    except FileNotFoundError:
+        pass
 
 def save_experience(experience):
     with open("experience.tmp", "w", encoding="utf-8") as file:
@@ -440,6 +475,11 @@ while True:
             experience.extend(prefix_message(event, timestamp) for event in event_append)
             save_experience(experience)
             pending_event_append = ([], False)
+            if user_task:
+                # Set before the state is saved. A loop that is stopped later in this step and started
+                # again must still know that the step is work for a user: the message itself is already
+                # in the history and is not received a second time.
+                autonomous_steps, new_burst, post_task_mode = 0, False, False
             save_loop_state()
         if user_task:
             autonomous_steps, new_burst, post_task_mode = 0, False, False

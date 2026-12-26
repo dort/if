@@ -362,7 +362,8 @@ When you are finished for good, also revoke the key at OpenRouter.
   - In self-chosen work, or if the repeated request ends the same way, iter
     sends one notice to its channels and waits, still running and still
     collecting messages, and answers each new message with the same notice
-    without a model call. The notice gives the command to let it ask again:
+    without a model call. The notice says only that iter is held. Run
+    `shard/show-hold.sh` to see the command that lets it ask again:
     `shard/supersede.sh` followed by the request's ID. The command stores a
     supersede record signed with the owner's key
     (`shard/create-owner-key.sh`, run once), which iter does not hold, and
@@ -375,7 +376,7 @@ When you are finished for good, also revoke the key at OpenRouter.
   message could go out twice. Calls of the same answer that had finished
   are not run again either; their results were saved. Look at whether the
   call's effect is there (the message in the chat, the file, the commit),
-  then run the command from the notice,
+  then run the command that `shard/show-hold.sh` prints,
   `shard/resolve-tool-call.sh REQUEST CALL START ran` or with `did-not-run`
   in place of `ran`. With `ran`, iter records the call as done with no
   result and goes on. With `did-not-run`, iter runs it.

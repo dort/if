@@ -15,8 +15,9 @@
 #
 # Usage:
 #   shard/supersede.sh REQUEST
-# REQUEST is the full deploy ID of the request. iter's notice and the bridge's
-# log (docker logs rnode.bridge) print this command with the ID filled in.
+# REQUEST is the full deploy ID of the request. shard/show-hold.sh prints this
+# command with the ID filled in while iter is held, and so does the bridge's log
+# (docker logs rnode.bridge) when it holds a later request.
 set -e
 [ -n "$1" ] || { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 exec "$(dirname "$0")/owner-record.sh" supersede "$1"

@@ -55,15 +55,29 @@ class RelayTests(unittest.TestCase):
         self.relay.send("answer")
         self.assertEqual(self.requests[-1], ("sendMessage", {"chat_id": -100, "text": "answer"}))
 
+    def test_reply_goes_to_the_chat_iter_is_answering(self):
+        """A reply went to the chat the most recent message came from. A message that arrived from another
+        chat while iter was still working on the first one took the reply away from the chat that asked."""
+        self.results = [[update(1, 11, "a question")], [update(2, 22, "something else")]]
+        self.relay.fetch()
+        self.assertEqual(self.relay.take(), ["alice: a question"])     # iter starts to work on it
+        self.relay.fetch()                                             # another chat writes meanwhile
+        self.relay.send("the answer")
+        self.assertEqual(self.requests[-1], ("sendMessage", {"chat_id": 11, "text": "the answer"}))
+        self.assertEqual(self.relay.take(), ["alice: something else"])  # iter fetches it: now that chat is answered
+        self.relay.send("another answer")
+        self.assertEqual(self.requests[-1], ("sendMessage", {"chat_id": 22, "text": "another answer"}))
+
     def test_reply_goes_to_the_latest_chat_in_pieces_of_4096_characters(self):
         self.results = [[update(1, 11, "first"), update(2, 22, "second")]]
         self.relay.fetch()
+        self.relay.take()
         self.relay.send("a" * 5000)
         sent = [fields for method, fields in self.requests if method == "sendMessage"]
         self.assertEqual([(fields["chat_id"], len(fields["text"])) for fields in sent], [(22, 4096), (22, 904)])
 
     def test_reply_without_any_chat_fails(self):
-        with self.assertRaisesRegex(RuntimeError, "nobody has written"):
+        with self.assertRaisesRegex(RuntimeError, "no message has been passed on"):
             self.relay.send("hello")
         self.assertEqual(self.requests, [])
 

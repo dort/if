@@ -8,8 +8,11 @@ relay over plain HTTP on the network the two containers share
 
     GET  /receive   JSON array of the messages received since the last call,
                     each a line of text "<sender>[ in <group title>]: <text>"
-    POST /send      the body is the text to post; it goes to the chat the most
-                    recent message came from
+    POST /send      the body is the text to post; it goes to the chat of the
+                    newest message that iter has fetched with /receive. iter
+                    fetches at the start of a step and while it waits, not
+                    while it works, so a message that arrives from another
+                    chat during a step does not take that step's reply.
 
 Anyone who writes to the bot is passed on to iter: private chats, groups the
 bot is a member of, and channels in which the bot is an administrator. Only
@@ -40,7 +43,7 @@ class Relay:
         self.methods_url = f"{api_url}/bot{token}/"
         self.lock = threading.Lock()
         self.inbox = deque(maxlen=UNFETCHED_MESSAGES)
-        self.reply_chat = None      # ID of the chat the most recent message came from
+        self.reply_chat = None      # ID of the chat of the newest message passed on to iter
         self.next_update = 0        # lowest Telegram update ID not yet received
 
     def call(self, method, wait_seconds, **fields):
@@ -75,20 +78,21 @@ class Relay:
             name = sender.get("username") or sender.get("first_name") or message.get("author_signature") or "unknown"
             title = message["chat"].get("title")  # groups and channels have a title; a private chat has none
             with self.lock:
-                self.inbox.append(f"{name}{' in ' + title if title else ''}: {message['text']}")
-                self.reply_chat = message["chat"]["id"]
+                self.inbox.append((message["chat"]["id"], f"{name}{' in ' + title if title else ''}: {message['text']}"))
 
     def take(self):
         with self.lock:
             messages = list(self.inbox)
             self.inbox.clear()
-        return messages
+            if messages:
+                self.reply_chat = messages[-1][0]
+        return [text for _, text in messages]
 
     def send(self, text):
         with self.lock:
             chat = self.reply_chat
         if chat is None:
-            raise RuntimeError("nobody has written to the bot since the relay started, so there is no chat to answer")
+            raise RuntimeError("no message has been passed on to iter since the relay started, so there is no chat to answer")
         for start in range(0, len(text), MESSAGE_CHARACTERS):
             self.call("sendMessage", 30, chat_id=chat, text=text[start:start + MESSAGE_CHARACTERS])
 
