@@ -144,3 +144,98 @@ not be editable by a tool call. Iterfly proposes changes in
   the record. Stricter binding needs the model to name the input it
   answers.
 - Tasks.
+
+## Revision after Codex's review (2026-12-26)
+
+Codex reviewed this plan and the component (`dort/f1t3r`,
+`docs/handoffs/claude_and_iterfly_importance_intake_review_by_codex.md`).
+I accept its findings. Where this section differs from the design
+above, this section stands.
+
+### Three identities, and the loop allocates the middle one
+
+| Value | Changes when | Who sets it |
+|---|---|---|
+| Obligation ID and revision | a different promise, input or task revision | the source record |
+| Instruction ID | every fresh depends line, also with identical entries | **the loop**, when the line is written |
+| Request ID | each model call | the signed request |
+
+The design above let cleanup compare a left-over line with the stored
+attempt by the obligation's issuance ID. Two successive calls that
+depend on the same promise then look alike, and Codex's reproduction
+has cleanup discard the fresh line for the second call. So:
+
+- The model does not write `depends.json` with the shell. A new tool
+  `depends` takes the entries; the loop's side of that tool call
+  allocates an instruction ID (random, 16 hex characters) and writes
+  `{"instruction": ID, "depends": [...]}`.
+- When an attempt is stored, the instruction ID, the request ID, the
+  component's version and all checked snapshots are saved in
+  `chain_pending.json` in the one write. A consumed instruction ID is
+  also appended to `depends_consumed.jsonl`.
+- A left-over line is removed only if its instruction ID is in that
+  file. A line with another instruction ID is fresh and stays. A
+  consumed line is never bound to a second request.
+- Tests: both stop points with the same promise still outstanding,
+  and with two entries on one line.
+
+### Promises
+
+An entry is outstanding only if all of these hold: it is in the
+ledger and not only in the archive; its heading is not an
+auto-captured candidate; it has no closing status. Closing words
+known so far: `DELIVERED`, `SUPERSEDED`; Iterfly confirms the list.
+Moving to the archive is not fulfilment and not an open obligation
+either: an archived entry cannot qualify. A duplicate number or two
+contradictory status lines cannot qualify. The obligation's revision
+is the SHA-256 of the entry's whole text without its status lines, so
+a reworded entry under an unchanged heading is a different revision.
+
+### Persons need a specific input, its real destination and a successful reply to it
+
+"A send to that channel finished" is not evidence that one input was
+answered: two chats can show the same name, a finished tool call can
+have failed, and a send can answer someone else. So a `person` entry
+qualifies only with all of the following, which need changes outside
+the loop:
+
+1. **The relay passes identities.** `/receive` returns, for each
+   message, Telegram's chat id and message id beside the text. The
+   channel file hands them to the loop.
+2. **The intake record keeps them.** One line per incoming message:
+   input ID (channel, chat id, message id), sender, time.
+3. **A reply names what it answers.** The `send` tool gains an
+   optional `answers` argument, an input ID. The relay posts to that
+   input's chat, which is also the chat-addressed send Iterfly asked
+   for. The loop marks the input answered only when that tool call's
+   result is a success and it named the input.
+4. A `person` entry has the form `person:<input ID>` and not a name.
+
+Until 1 to 3 are in service, every `person` entry is refused and the
+line stores an empty list, as Codex says, "even if it results in more
+holds".
+
+### What may be proposed for
+
+Only a stored attempt whose response on chain has the outcome
+`unknown` or `rejected`. A missing outcome (still waiting) and an
+interrupted tool call are not proposals. A refusal by the bridge for
+this hold is final for this hold.
+
+### Order of work, replacing the list above
+
+1. Relay and channel: chat id and message id out, `answers` in. Tests
+   in `tests/test_telegram_relay.py`. This also completes the reply
+   routing left open in `8d151e7`.
+2. `intake.jsonl`, the answered mark, the obligations table for
+   promises and persons.
+3. The `depends` tool, instruction IDs, binding into the stored
+   attempt, cleanup.
+4. The decision, the record fields, `iter/importance.py` pinned to a
+   commit of `dort/f1t3r` with Iterfly's fixture run against the copy,
+   and a separate integration test in which the loop itself builds the
+   record and decides.
+5. Test-shard scenarios, reviews, service.
+
+Until step 4 is in service the rule stays as it is today: one
+automatic supersede per step when the step is work for a user.
