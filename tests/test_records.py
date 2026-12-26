@@ -24,11 +24,31 @@ class IncompleteReadTests(unittest.TestCase):
         observer.unserved.add(missing)
         reader = records.FinalizedRecords(observer, ["iter"], 1)
         self.assertEqual(reader.poll(), [])
-        self.assertEqual(reader.next_height, 2)
+        self.assertEqual(reader.next_height, 1)
         observer.unserved.clear()
         self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["02"])
         self.assertEqual(reader.next_height, 4)
         self.assertEqual(reader.lowest_read, 1)
+
+    def test_saved_height_does_not_pass_blocks_below_one_the_node_does_not_serve(self):
+        """Found by Codex in review. A block the node does not serve hides its ancestors: how far down unread
+        blocks reach is not known. The reader set next_height just below the unserved block's child, and a
+        caller that restarted from there never read a request further down."""
+        observer = Observer()
+        observer.add(5, "05", "nobody", {"kind": "other"})
+        reader = records.FinalizedRecords(observer, ["iter"], 5)
+        reader.poll()
+        self.assertEqual(reader.next_height, 6)
+        observer.add(6, "06", "iter", REQUEST)                       # a request, far below what comes next
+        for height in range(7, 40):
+            block = observer.add(height, f"{height:02x}ff", "nobody", {"kind": "other"})
+            if height == 30:
+                observer.unserved.add(block.blockInfo.blockHash)
+        self.assertEqual(reader.poll(), [])
+        self.assertEqual(reader.next_height, 6)                      # everything from 6 up may still be unread
+        restarted = records.FinalizedRecords(observer, ["iter"], reader.next_height)
+        observer.unserved.clear()
+        self.assertEqual([deploy_id for deploy_id, _, _ in restarted.poll()], ["06"])
 
 
 class SiblingBlockTests(unittest.TestCase):

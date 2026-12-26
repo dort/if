@@ -199,29 +199,28 @@ class FinalizedRecords:
         self.next_height = from_height
         self.lowest_read = from_height
         self._settled_blocks = set()
-        self._unsettled = {}  # block hash -> a height at or above the block's: blocks to read again
+        self._unsettled = set()  # hashes of blocks to ask for again: not served, or without a final deploy status
 
     def poll(self):
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
         newest = self.client.last_finalized_block()
-        blocks, unsettled = {newest.blockInfo.blockHash: newest}, {}
-        to_visit = [(block_hash, newest.blockInfo.blockNumber) for block_hash in newest.blockInfo.parentsHashList]
-        to_visit += list(self._unsettled.items())
+        blocks, unserved, waiting = {newest.blockInfo.blockHash: newest}, set(), {}
+        to_visit = list(newest.blockInfo.parentsHashList) + list(self._unsettled)
         while to_visit:
-            block_hash, height_at_or_above = to_visit.pop()
-            if block_hash in self._settled_blocks or block_hash in blocks:
+            block_hash = to_visit.pop()
+            if block_hash in self._settled_blocks or block_hash in blocks or block_hash in unserved:
                 continue
             try:
                 block = self.client.show_block(block_hash)
             except F1r3flyClientException:
                 # The node does not serve this block (not received yet, or deleted by a node that
                 # deletes old blocks). It is asked for again in the next poll.
-                unsettled[block_hash] = height_at_or_above
+                unserved.add(block_hash)
                 continue
             if block.blockInfo.blockNumber < self.from_height:
                 continue
             blocks[block_hash] = block
-            to_visit += [(parent, block.blockInfo.blockNumber - 1) for parent in block.blockInfo.parentsHashList]
+            to_visit += block.blockInfo.parentsHashList
         found = []
         for block_hash, block in sorted(blocks.items(), key=lambda item: item[1].blockInfo.blockNumber):
             if block_hash in self._settled_blocks:
@@ -229,10 +228,12 @@ class FinalizedRecords:
             if self._read_block(block_hash, block, found):
                 self._settled_blocks.add(block_hash)
             else:
-                unsettled[block_hash] = block.blockInfo.blockNumber
+                waiting[block_hash] = block.blockInfo.blockNumber
         self.lowest_read = min([block.blockInfo.blockNumber for block in blocks.values()] + [self.next_height])
-        self._unsettled = unsettled
-        self.next_height = min(list(unsettled.values()) + [newest.blockInfo.blockNumber + 1])
+        self._unsettled = set(waiting) | unserved
+        # A block that was not served hides its ancestors, and how far down they reach is not known. Then
+        # next_height stays where it was: below it every block had been read before this poll.
+        self.next_height = min(list(waiting.values()) + [self.next_height if unserved else newest.blockInfo.blockNumber + 1])
         return found
 
     def _read_block(self, block_hash, block, found):
