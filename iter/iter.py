@@ -317,12 +317,14 @@ def announce_hold(notice, operator_notice, answers_a_message):
     HOLD_FILE in the work directory: it is of use to the owner alone, and tool arguments may hold text that was
     not meant for every chat."""
     with open(HOLD_FILE, "w", encoding="utf-8") as file:
-        file.write(operator_notice + "\n")
-    tui.failure(operator_notice)
+        file.write(f"Held since {get_current_time()} by iter's clock.\n{operator_notice}\n")
+    # The channels first: if writing to the terminal failed, people would not be told, and the caller removes
+    # HOLD_FILE when it leaves the hold for any reason (found by Iterfly in review).
     for path in sorted(Path("channels").glob("*.py")):
         if not path.name.startswith("_"):
             # a channel that cannot send reports an error, which is ignored
             invoke_dynamic(path, "send", notice + (SAVED_MESSAGE if answers_a_message else ""))
+    tui.failure(operator_notice)
 
 def end_hold():
     try:
@@ -413,6 +415,7 @@ except FileNotFoundError:
     experience = []
 SESSION_ID = str(uuid.uuid4())
 client = utils.create_client(SESSION_ID)
+end_hold()  # a HOLD_FILE left by a loop that was stopped while held; a hold that still applies is announced again
 time.sleep(INIT_WAIT)
 Path("memory").mkdir(exist_ok=True)
 Path("transformations").mkdir(exist_ok=True)
