@@ -352,8 +352,9 @@ When you are finished for good, also revoke the key at OpenRouter.
   cannot be read. iter never drops such an attempt silently, also not after
   a restart. Asking again needs a supersede record on chain:
   - In work on a user's task iter supersedes once by itself and asks again
-    (`show-records.sh` shows `superseded by iter (reason blocked-user-task)`
-    or `new-user-input`). The bridge honours this only inside the owner's
+    (`show-records.sh` shows `superseded by iter (reason blocked-user-task)`).
+    A message that arrives while iter is held does not lead to a repeat; it
+    is saved for its own step. The bridge honours this only inside the owner's
     bounds: once per step of iter's, and at most five times in any 24
     hours. It stores its decision on chain, and `show-records.sh` shows
     `iter's supersede honoured by the bridge (within-bounds)` or

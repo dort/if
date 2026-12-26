@@ -204,8 +204,8 @@ def wait_for_supersede():
     paid for it and its answer cannot be read. The attempt is never dropped silently (the owner's decision of
     2026-12-25). It is given up only through a supersede record on chain, and this function returns once that
     record is finalized, so that the loop's next call sends a new request.
-    What leads to a supersede: the loop's own rule, once per step, when the step is work for a user (the reply
-    is blocked without the answer, or a new user message arrives while waiting). The bridge honours such a
+    What leads to a supersede: the loop's own rule, once per step, when the step is work for a user and its
+    reply is blocked without the answer. The bridge honours such a
     supersede only inside the owner's bounds and says so in a release record. For self-chosen work, after that
     one automatic supersede, and after one the bridge refused, only the owner ends the hold: shard/supersede.sh
     stores a supersede record signed with the owner's key, which nothing in Iter's container holds, and this
@@ -248,31 +248,27 @@ def _wait_for_supersede(request_deploy_id, released_by_owner, send_notice, super
     if utils.supersede_in_progress():  # Iter stopped after signing a supersede and before reading the bridge's decision
         if supersede(None):
             return
-        reason = None
-    else:
-        reason = "blocked-user-task" if not post_task_mode and automatic_supersedes == 0 else None
-    while True:
-        if reason is None:
-            send_notice()
-        while reason is None:
-            if released_by_owner():
-                utils.release_attempt()
-                return
-            time.sleep(1)
-            received, user_task = receive(experience, channel_errors)
-            if received:  # kept for the step after the supersede
-                pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
-                save_loop_state()
-                if user_task and automatic_supersedes == 0:
-                    reason = "new-user-input"
-                else:
-                    send_notice()
+    elif not post_task_mode and automatic_supersedes == 0:
         # Counted and saved before the record is sent: a stop in between must not allow a second automatic one.
         automatic_supersedes += 1
         save_loop_state()
-        if supersede(reason):
+        if supersede("blocked-user-task"):
             return
-        reason = None  # refused by the bridge
+    # Not work for a user, or the one automatic supersede of this step is used, or the bridge refused it.
+    # From here only the owner's record ends the hold. A message that arrives now is saved for its own
+    # step and answered with the notice; its arrival does not make the older request worth a paid repeat
+    # (the owner's decision of 2026-12-26, on Codex's recommendation).
+    send_notice()
+    while True:
+        if released_by_owner():
+            utils.release_attempt()
+            return
+        time.sleep(1)
+        received, user_task = receive(experience, channel_errors)
+        if received:
+            pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
+            save_loop_state()
+            send_notice()
 
 def wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name):
     """Called after a restart for a tool call that was marked as started and not as finished, when the tool is not
