@@ -17,10 +17,14 @@ Who may end a hold (the owner's bounds of 2026-12-26):
   - Iter, with a supersede record signed by its own key, once per step and at most
     AUTOMATIC_RELEASES_PER_DAY times in any 24 hours. A step of iter's ends when
     an answer holds a tool call, which the bridge sees in the answers it stores:
-    after one release of iter's is honoured, no other is until such an answer.
-For each supersede record of iter's that names a held request, the bridge stores
-a release record on chain that says "honoured" or "refused" and which rule
-decided. A refused one changes nothing, and is not decided again later.
+    after one release of iter's is honoured, no other is until the provider has
+    given such an answer in a call made after that release. An answer saved
+    earlier and published again for a later request record does not count.
+For each supersede record of iter's the bridge stores a release record on chain
+that says "honoured" or "refused" and which rule decided. A refused one changes
+nothing, and is not decided again later. If the request is not held (the owner
+released it first, or it never had an unknown outcome), the record says
+"honoured" with the rule "not-held", and nothing is counted.
 
 Usage:
     python -m chain_llm.bridge --state-dir DIR --node-grpc-address 127.0.0.1:40421 \
@@ -32,8 +36,8 @@ State kept on disk under --state-dir, so that a restart never repeats a call:
     replies/<request deploy ID>      the signed response deploy, saved before it is sent
     unresolved.json                  request deploy IDs with outcome "unknown" or "rejected" that no honoured
                                      supersede record names yet
-    allowance.json                   the decisions on iter's supersede records, and whether an answer with a tool
-                                     call has been stored since the last honoured one
+    allowance.json                   the decisions on iter's supersede records, and the order of provider calls
+                                     and honoured releases (see Bridge.__init__)
     releases/<supersede deploy ID>   the signed release deploy, saved before it is sent
     next_height                      where reading the chain resumes; it never passes a request that is not yet answered
     lock                             held by the running bridge; a second bridge on the same directory exits
@@ -152,8 +156,12 @@ class Bridge:
         # "published" once the release record is finalized}. Kept for
         # good, so that reading a supersede record again never changes what was decided for it.
         self.allowance_file = self.state / "allowance.json"
+        # sequence: a counter that grows by one with every provider call and every honoured release of
+        # iter's, so that the two can be put in order without a clock. step_ended: the sequence number of
+        # the newest provider call whose answer holds a tool call. released: the sequence number of the
+        # newest honoured release of iter's. Iter's step has ended since that release if step_ended > released.
         self.allowance = (json.loads(self.allowance_file.read_text()) if self.allowance_file.exists()
-                          else {"tool_call_since_release": True, "decisions": {}})
+                          else {"sequence": 1, "step_ended": 1, "released": 0, "decisions": {}})
 
         # A call file left in state "sent" means the previous process stopped
         # between sending a request and saving the answer. The provider may have
@@ -201,8 +209,7 @@ class Bridge:
                 self.answered.add(record.get("request"))
             elif signer in (self.iter_public_key, self.owner_public_key) and record.get("kind") == "supersede":
                 request = record.get("request")
-                held = request in self.unresolved or deploy_id in self.allowance["decisions"]
-                if signer == self.iter_public_key and held and not self.automatic_release(deploy_id, request):
+                if signer == self.iter_public_key and not self.automatic_release(deploy_id, request):
                     continue  # refused: the hold stays until the owner's supersede names the request
                 # The wait for this request is given up and iter may ask again for the same step. Answering it now
                 # would be a provider call whose answer nobody reads, so it is treated as closed.
@@ -238,21 +245,26 @@ class Bridge:
 
     def automatic_release(self, supersede_deploy_id, request_deploy_id):
         """Decides once whether a supersede record signed by iter ends the hold on the request, stores the
-        decision on chain as a release record, and returns True if it was honoured. The decision is saved
+        decision on chain as a release record, and returns True if it was honoured. For a request that is
+        not held there is nothing to end; iter still waits for a decision on its record, so one is stored,
+        and it is not counted. The decision is saved
         before the release record is sent, and the hold is cleared by the caller only after that record is
         finalized. If the record is not finalized, the error makes run() read the supersede record again,
         and the saved decision is used."""
         decisions = self.allowance["decisions"]
         if supersede_deploy_id not in decisions:
             now = time.time()
-            in_24_hours = [d for d in decisions.values() if d["decision"] == "honoured" and d["time"] > now - 24 * 3600]
-            if not self.allowance["tool_call_since_release"]:
+            in_24_hours = [d for d in decisions.values() if d["rule"] == "within-bounds" and d["time"] > now - 24 * 3600]
+            if request_deploy_id not in self.unresolved:
+                decision, rule = "honoured", "not-held"
+            elif self.allowance["step_ended"] <= self.allowance["released"]:
                 decision, rule = "refused", "one-per-step"
             elif len(in_24_hours) >= AUTOMATIC_RELEASES_PER_DAY:
                 decision, rule = "refused", "five-per-day"
             else:
                 decision, rule = "honoured", "within-bounds"
-                self.allowance["tool_call_since_release"] = False
+                self.allowance["sequence"] += 1
+                self.allowance["released"] = self.allowance["sequence"]
             decisions[supersede_deploy_id] = {"request": request_deploy_id, "decision": decision, "rule": rule, "time": now}
             write_durably(self.allowance_file, json.dumps(self.allowance).encode())
         decided = decisions[supersede_deploy_id]
@@ -281,12 +293,14 @@ class Bridge:
         if reply_file.exists():
             deploy = records.deploy_from_bytes(reply_file.read_bytes())
         else:
-            response = self.response_for(request_deploy_id, request)
+            response, call_sequence = self.response_for(request_deploy_id, request)
             if response["outcome"] != "answered":
                 self.unresolved.add(request_deploy_id)
                 write_durably(self.unresolved_file, json.dumps(sorted(self.unresolved)).encode())
-            elif holds_tool_call(response) and not self.allowance["tool_call_since_release"]:
-                self.allowance["tool_call_since_release"] = True  # iter's step has ended
+            elif holds_tool_call(response) and call_sequence > self.allowance["step_ended"]:
+                # Iter's step has ended. The number is that of the provider call, so the same answer
+                # published again for a later request record changes nothing.
+                self.allowance["step_ended"] = call_sequence
                 write_durably(self.allowance_file, json.dumps(self.allowance).encode())
             deploy = records.sign_record(self.client, self.key, response)
             write_durably(reply_file, deploy.SerializeToString())
@@ -305,29 +319,36 @@ class Bridge:
         print(f"answered request {request_deploy_id[:16]} with deploy {deploy.sig.hex()[:16]}", flush=True)
 
     def response_for(self, request_deploy_id, request):
-        """Returns the response record for a request, calling the provider only if
-        this (session, attempt) pair has never been sent before."""
+        """Returns (the response record for a request, the sequence number of the provider call that
+        answered it). The provider is called only if this (session, attempt) pair has never been sent
+        before."""
         session, attempt = request["session"], request["attempt"]
         body = base64.b64decode(request["body"])
         digest = hashlib.sha256(body).hexdigest()
         call_file = self.state / "calls" / f"{session}.{attempt}.json"
+        claim = {"state": "sent", "request_sha256": digest, "request_deploy_id": request_deploy_id,
+                 "sequence": self.allowance["sequence"] + 1}
         try:
             # Exclusive creation is the claim: only one creator succeeds.
             with open(call_file, "x") as file:
-                json.dump({"state": "sent", "request_sha256": digest, "request_deploy_id": request_deploy_id}, file)
+                json.dump(claim, file)
                 file.flush()
                 os.fsync(file.fileno())
         except FileExistsError:
             call = json.loads(call_file.read_text())
         else:
+            self.allowance["sequence"] = claim["sequence"]
+            write_durably(self.allowance_file, json.dumps(self.allowance).encode())
             call = self.call_provider(call_file, digest, request_deploy_id, session, attempt, body)
+            call["sequence"] = claim["sequence"]
 
+        sequence = call.get("sequence", 0)  # a call file from before the bounds has none and ends no step
         if call["request_sha256"] != digest:
-            return records.response_record(request_deploy_id, session, attempt, "rejected")
+            return records.response_record(request_deploy_id, session, attempt, "rejected"), sequence
         if call["state"] == "answered":
             return records.response_record(request_deploy_id, session, attempt, "answered",
-                                           call["status"], base64.b64decode(call["response"]))
-        return records.response_record(request_deploy_id, session, attempt, "unknown")
+                                           call["status"], base64.b64decode(call["response"])), sequence
+        return records.response_record(request_deploy_id, session, attempt, "unknown"), sequence
 
     def call_provider(self, call_file, digest, request_deploy_id, session, attempt, body):
         headers = {"Content-Type": "application/json"}
@@ -335,7 +356,8 @@ class Bridge:
             headers["Authorization"] = "Bearer " + self.provider_key
         if self.send_attempt_headers:
             headers.update({"X-Session": session, "X-Attempt": str(attempt), "X-Request-Deploy-Id": request_deploy_id})
-        call = {"request_sha256": digest, "request_deploy_id": request_deploy_id}
+        call = json.loads(call_file.read_text())  # the claim, which holds the call's sequence number
+        del call["state"]
         try:
             with urllib.request.urlopen(urllib.request.Request(self.provider_url, data=body, headers=headers),
                                         timeout=PROVIDER_TIMEOUT_SECONDS) as reply:

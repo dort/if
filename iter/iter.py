@@ -231,6 +231,9 @@ def wait_for_supersede():
                 return utils.supersede_attempt(client, reason)
             except Exception as error:  # for example the node is unreachable: try again, the decision stands
                 tui.failure(f"supersede not settled yet: {type(error).__name__}: {error}")
+                if released_by_owner():  # the owner's record ends the hold whatever becomes of Iter's own
+                    utils.release_attempt()
+                    return True
                 time.sleep(ERROR_RECOVERY_TIME)
     if released_by_owner():  # stored while Iter was not running
         utils.release_attempt()
@@ -272,8 +275,9 @@ def wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name
     global pending_event_append
     statement = utils.owner_tool_call_watch(client, call_number, mark["start"])
     notice = (f"[iter] Held: I stopped while tool call {call_number} ({tool_name}) was running and cannot tell whether "
-              f"it took effect. I do not run it again until the owner runs: shard/resolve-tool-call.sh "
-              f"{request_deploy_id} {call_number} {mark['start']} ran   (or did-not-run in place of ran)")
+              f"it took effect. Its arguments: {mark['arguments'][:300]}  I do not run it again until the owner runs: "
+              f"shard/resolve-tool-call.sh {request_deploy_id} {call_number} {mark['start']} ran   "
+              f"(or did-not-run in place of ran)")
     def send_notice():
         for path in sorted(Path("channels").glob("*.py")):
             if not path.name.startswith("_"):
@@ -521,13 +525,20 @@ while True:
                 # Iter stopped while this call was running. Whether it took effect is not known here.
                 if wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name) == "ran":
                     mark = {"state": "finished", "tool": tool_name, "content": "Step " + get_current_time() + ": [OUTCOME NOT OBSERVED: Iter stopped while this call was running and did not see its result. The owner states that it ran.]"}
+                elif utils.tool_revision(INOPS.get(tool_name, ("",))[0]) != mark["revision"]:
+                    # The owner stated that the call did not run. It is run again only with the code it
+                    # started with: the tool's file may have been rewritten since, by an earlier call too.
+                    mark = {"state": "finished", "tool": tool_name, "content": "Step " + get_current_time() + ": [NOT RUN: Iter stopped while this call was running, the owner states that it did not run, and the tool's file has changed since the call started. Call the tool again if its effect is still wanted.]"}
+                if mark["state"] == "finished":
                     tool_progress[call_number] = mark
                     utils.save_tool_progress(request_deploy_id, tool_progress)
             if mark and mark["state"] == "finished":
                 experience += [{"role": "tool", "tool_call_id": tool_call.id, "content": mark["content"]}]
                 tui.tool_call(tool_name, "(not run again after the restart)", mark["content"], False)
                 continue
-            tool_progress[call_number:] = [{"state": "started", "tool": tool_name, "start": os.urandom(8).hex()}]
+            tool_progress[call_number:] = [{"state": "started", "tool": tool_name, "start": os.urandom(8).hex(),
+                                            "arguments": tool_call.function.arguments,
+                                            "revision": utils.tool_revision(INOPS.get(tool_name, ("",))[0])}]
             utils.save_tool_progress(request_deploy_id, tool_progress)
             try:
                 tool_arguments = json.loads(tool_call.function.arguments)

@@ -40,6 +40,7 @@ where RECORD... is one of the two forms above.
 """
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -85,12 +86,23 @@ def prepare(client, iter_public_key, record):
 
 
 def sign(key, record, name, parameters, saved_dir):
-    """Signs the deploy that stores the record and saves it, unless one is already saved. Uses no node."""
+    """Signs the deploy that stores the record and saves it, unless one is already saved. Uses no node.
+    Exits with a message if a different record is already saved under the name: for one start of a tool
+    call the owner makes one statement, and the opposite one is not signed beside it."""
     saved = saved_dir / name
     if not saved.exists():
         deploy = records.sign_record_offline(key, record, parameters["price"], parameters["limit"],
                                              parameters["block_number"])
-        write_durably(saved, deploy.SerializeToString())
+        temporary = saved.with_name(saved.name + ".tmp")
+        write_durably(temporary, deploy.SerializeToString())
+        try:
+            os.link(temporary, saved)  # fails if a second run of this command saved one in the meantime
+        except FileExistsError:
+            pass
+        temporary.unlink()
+    if records.deploy_from_bytes(saved.read_bytes()).term != records.record_term(record):
+        sys.exit(f"A different record is already signed and saved as {name}. It stays as it is; "
+                 "nothing new was signed.")
 
 
 def send(client, saved_dir, name):

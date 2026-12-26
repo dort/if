@@ -168,8 +168,18 @@ def supersede_attempt(client, reason):
         request = records.deploy_from_bytes(base64.b64decode(pending["deploy"]))
         supersede = records.sign_record(node, client["key"], records.supersede_record(request.sig.hex(), reason))
         _write_pending(dict(pending, supersede=base64.b64encode(supersede.SerializeToString()).decode()))
-    node.send_deploy(supersede)
-    records.wait_finalized(node, supersede.sig.hex(), LLM_TIMEOUT)
+    from f1r3fly.client import DeployAdmissionRefused
+    try:
+        try:
+            node.send_deploy(supersede)
+        except DeployAdmissionRefused:
+            pass  # the node refuses a deploy that is already in a block; the wait below tells which case this is
+        records.wait_finalized(node, supersede.sig.hex(), LLM_TIMEOUT)
+    except RuntimeError:
+        # the deploy failed or expired and stores no record: the next call signs a new one
+        pending.pop("supersede", None)
+        _write_pending(pending)
+        raise
     release = records.wait_for_release(node, CHAIN_BRIDGE_PUBLIC_KEY, supersede.sig.hex(), pending["start_height"], LLM_TIMEOUT)
     if release["decision"] != "honoured":
         pending.pop("supersede", None)  # this proposal is settled as refused; a later one is a new record
@@ -215,7 +225,7 @@ def owner_tool_call_watch(client, call, start):
 
 def load_tool_progress(request_deploy_id):
     """Returns the marks for the tool calls in the answer to the given request, in the order of the calls:
-    {"state": "started", "tool", "start"} or {"state": "finished", "tool", "content"}. Marks left by another
+    {"state": "started", "tool", "start", "arguments", "revision"} or {"state": "finished", "tool", "content"}. Marks left by another
     request are not returned."""
     try:
         with open(TOOL_PROGRESS_FILE, "r", encoding="utf-8") as file:
@@ -230,6 +240,15 @@ def save_tool_progress(request_deploy_id, calls):
         file.flush()
         os.fsync(file.fileno())
     os.replace("tool_progress.tmp", TOOL_PROGRESS_FILE)
+
+def tool_revision(tool_path):
+    """Returns the SHA-256 of the tool's file, or "" if there is no such file. Stored in the "started" mark,
+    so that a call is run again after a restart only with the code it started with."""
+    import hashlib
+    try:
+        return hashlib.sha256(Path(tool_path).read_bytes()).hexdigest()
+    except OSError:
+        return ""
 
 def repeat_safe(tool_name, tool_path):
     """True if running the tool a second time is harmless: it is one of REPEAT_SAFE_TOOLS and its file has not

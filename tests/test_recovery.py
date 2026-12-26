@@ -198,6 +198,23 @@ class StoredAttemptTests(LostSubmissionReplyTests):
         self.assertTrue(utils.supersede_attempt(self.client, "new-user-input"))   # a later proposal is a new record
         self.assertNotEqual(self.node.send_deploy.call_args.args[0].sig, refused.sig)
 
+    def test_supersede_already_in_a_block_is_not_treated_as_an_error(self):
+        """Found by Codex in review. Iter stops after its supersede is finalized and before it reads the
+        bridge's decision. The node refuses the same deploy when it is sent again. Iter goes on to read
+        the decision for that deploy."""
+        self.outcome, self.status = "unknown", 0
+        with self.assertRaises(utils.UnresolvedAttempt):
+            utils.chat_completion(self.client, **self.ask)
+        accept = self.node.send_deploy.side_effect
+        def stop_after_sending(deploy):
+            accept(deploy)
+            raise KeyboardInterrupt
+        self.node.send_deploy.side_effect = stop_after_sending
+        with self.assertRaises(KeyboardInterrupt):
+            utils.supersede_attempt(self.client, "blocked-user-task")
+        self.node.send_deploy.side_effect = DeployAdmissionRefused("id", "refused", "already in a block")
+        self.assertTrue(utils.supersede_attempt(self.client, "blocked-user-task"))
+
     def test_owner_release_of_the_stored_request_is_found_on_chain(self):
         """The owner's decision of 2026-12-26: a hold that iter's own rule does not end is ended by a supersede
         record signed with the owner's key, which iter cannot reach. Iter reads it from the chain."""
@@ -371,6 +388,35 @@ class NodeOutageTests(unittest.TestCase):
         self.assertEqual(self.releases()[-1], ("0e", "honoured", "within-bounds"))
         self.assertEqual(len(self.releases()), 3)                              # each decision is stored once
 
+    def test_saved_answer_published_again_does_not_end_a_step(self):
+        """Found by Codex in review. An answer with a tool call that the provider gave before iter's release
+        is published a second time for a new request record with the same session, attempt and body. It is
+        the old answer, so iter's step has not ended, and a second release is refused."""
+        self.provider.return_value.__enter__.return_value.read.return_value = fake_provider.COMPLETION
+        self.run_passes(1)                                                    # 01: answered with a tool call
+        self.lose_then_supersede("0a", "a1", "session-a")
+        self.assertEqual(self.releases()[-1], ("0a", "honoured", "within-bounds"))
+        self.observer.add_on_top("0b", "iter", records.request_record("test-session", 1, b"{}"))   # same call as 01
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 2)                         # 01 and 0a; 0b got the saved answer
+        self.bridge.lock.close()
+        self.bridge = bridge.Bridge(self.options)
+        self.lose_then_supersede("0c", "a2", "session-c")
+        self.assertEqual(self.releases()[-1], ("0c", "refused", "one-per-step"))
+
+    def test_iters_supersede_of_a_request_the_owner_released_gets_a_decision(self):
+        """Found by Codex in review. The owner's supersede is read before iter's for the same request. Iter
+        waits for a decision on its own record, so the bridge stores one, and it is not counted."""
+        self.provider.side_effect = OSError("connection closed")
+        self.run_passes(1)
+        self.provider.side_effect = None
+        self.observer.add_on_top("b1", "owner", records.supersede_record("01", "owner"))
+        self.observer.add_on_top("a1", "iter", records.supersede_record("01", "blocked-user-task"))
+        self.run_passes(1)
+        self.assertEqual(self.releases(), [("01", "honoured", "not-held")])
+        self.lose_then_supersede("0c", "a2", "session-c")
+        self.assertEqual(self.releases()[-1], ("0c", "honoured", "within-bounds"))   # the allowance was not spent
+
     def test_decision_survives_a_failed_release_submission(self):
         """The decision is saved before its record is sent. If the node does not take the record, the next
         pass sends the same decision and counts it once."""
@@ -538,6 +584,17 @@ class OwnerRecordCommandTests(unittest.TestCase):
         self.assertEqual(sent.deployer.hex(), self.key.get_public_key().to_hex())
         self.assertEqual(json.loads(sent.term.split("deployId!(", 1)[1].removesuffix(") }")),
                          {"kind": "tool-call", "request": "01", "call": 2, "start": "ab12", "statement": "did-not-run"})
+
+    def test_opposite_statement_for_the_same_start_is_refused(self):
+        """Found by Codex in review: the second statement silently sent the first one again."""
+        words = ["tool-call", "01", "2", "ab12"]
+        owner_record.store(self.node, self.key, "iter", self.saved, *words, "ran")
+        owner_record.store(self.node, self.key, "iter", self.saved, *words, "ran")        # the same again is fine
+        with self.assertRaises(SystemExit):
+            owner_record.store(self.node, self.key, "iter", self.saved, *words, "did-not-run")
+        stored = [json.loads(call.args[0].term.split("deployId!(", 1)[1].removesuffix(") }"))["statement"]
+                  for call in self.node.send_deploy.call_args_list]
+        self.assertEqual(stored, ["ran", "ran"])
 
     def test_only_a_finalized_request_record_of_iters_can_be_named(self):
         for not_a_request_of_iters in ("02", "03", "ff", "../01"):
