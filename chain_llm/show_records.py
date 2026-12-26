@@ -44,6 +44,10 @@ def main():
     for _, signer, record in found:
         if signer in signers and record.get("kind") == "supersede":
             superseded.setdefault(record.get("request"), []).append(f"{signers[signer]} (reason {record.get('reason')})")
+        elif signer == arguments.bridge_public_key and record.get("kind") == "release":
+            # the bridge's decision on a supersede signed by iter
+            superseded.setdefault(record.get("request"), []).append(
+                f"iter's supersede {record.get('decision')} by the bridge ({record.get('rule')})")
     requests = [(deploy_id, record) for deploy_id, signer, record in found
                 if signer == arguments.iter_public_key and record.get("kind") == "request"
                 and arguments.session in (None, record.get("session"))]
@@ -58,7 +62,7 @@ def main():
         attempts[attempt] = deploy_id
         answers = responses.pop(deploy_id, [])
         if deploy_id in superseded:
-            line += ", superseded by " + " and by ".join(sorted(superseded[deploy_id]))
+            line += ", superseded by " + "; ".join(sorted(superseded[deploy_id]))
         if not answers:
             unanswered += 1
             print(line + ", no response record")

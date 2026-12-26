@@ -7,9 +7,20 @@ recorded it is finalized.
 
 After a call whose outcome is unknown (the provider may have served it and its
 answer cannot be read), no later request from iter is sent to the provider until
-a supersede record signed by iter or by the owner names the request with the unknown outcome.
-Iter's own loop keeps the same rule. The bridge keeps it too, so that the rule
-does not depend on the files in iter's work directory.
+a supersede record names the request with the unknown outcome. The same holds
+after the outcome "rejected". Iter's own loop keeps the same rule. The bridge
+keeps it too, so that the rule does not depend on the files in iter's work
+directory.
+
+Who may end a hold (the owner's bounds of 2026-12-26):
+  - The owner, with a supersede record signed by the owner's key, always.
+  - Iter, with a supersede record signed by its own key, once per step and at most
+    AUTOMATIC_RELEASES_PER_DAY times in any 24 hours. A step of iter's ends when
+    an answer holds a tool call, which the bridge sees in the answers it stores:
+    after one release of iter's is honoured, no other is until such an answer.
+For each supersede record of iter's that names a held request, the bridge stores
+a release record on chain that says "honoured" or "refused" and which rule
+decided. A refused one changes nothing, and is not decided again later.
 
 Usage:
     python -m chain_llm.bridge --state-dir DIR --node-grpc-address 127.0.0.1:40421 \
@@ -19,7 +30,11 @@ Usage:
 State kept on disk under --state-dir, so that a restart never repeats a call:
     calls/<session>.<attempt>.json   one file per provider call, created before the call
     replies/<request deploy ID>      the signed response deploy, saved before it is sent
-    unresolved.json                  request deploy IDs with outcome "unknown" that no supersede record names yet
+    unresolved.json                  request deploy IDs with outcome "unknown" or "rejected" that no honoured
+                                     supersede record names yet
+    allowance.json                   the decisions on iter's supersede records, and whether an answer with a tool
+                                     call has been stored since the last honoured one
+    releases/<supersede deploy ID>   the signed release deploy, saved before it is sent
     next_height                      where reading the chain resumes; it never passes a request that is not yet answered
     lock                             held by the running bridge; a second bridge on the same directory exits
 """
@@ -48,6 +63,8 @@ POLL_SECONDS = 2
 # After a restart the chain is read again from this many blocks before the saved
 # height. Records already answered are recognised by their deploy ID.
 RESCAN_OVERLAP_BLOCKS = 20
+# The owner's bound on supersede records signed by iter that the bridge honours in any 24 hours.
+AUTOMATIC_RELEASES_PER_DAY = 5
 # The session ID becomes part of a file name under calls/.
 _SESSION = re.compile(r"[A-Za-z0-9-]{1,64}\Z")
 
@@ -89,11 +106,23 @@ def well_formed(request):
     return True
 
 
+def holds_tool_call(response):
+    """True if the response record is a provider answer with HTTP status 200 whose first choice holds a tool
+    call. Iter's loop ends a step on such an answer and on no other (iter/iter.py)."""
+    if response["status"] != 200:
+        return False
+    try:
+        return bool(json.loads(base64.b64decode(response["body"]))["choices"][0]["message"].get("tool_calls"))
+    except (ValueError, LookupError, AttributeError, TypeError):
+        return False
+
+
 class Bridge:
     def __init__(self, arguments):
         self.state = Path(arguments.state_dir)
         (self.state / "calls").mkdir(parents=True, exist_ok=True)
         (self.state / "replies").mkdir(exist_ok=True)
+        (self.state / "releases").mkdir(exist_ok=True)
         # One bridge per state directory. A second one would mark the first one's
         # calls in progress as "unknown" and publish a conflicting response. The
         # lock is held until this process exits.
@@ -119,6 +148,12 @@ class Bridge:
         self.unresolved_file = self.state / "unresolved.json"
         self.unresolved = set(json.loads(self.unresolved_file.read_text())) if self.unresolved_file.exists() else set()
         self.held = set()           # held requests already reported in the log
+        # decisions: supersede deploy ID (signed by iter) -> {"request", "decision", "rule", "time", and
+        # "published" once the release record is finalized}. Kept for
+        # good, so that reading a supersede record again never changes what was decided for it.
+        self.allowance_file = self.state / "allowance.json"
+        self.allowance = (json.loads(self.allowance_file.read_text()) if self.allowance_file.exists()
+                          else {"tool_call_since_release": True, "decisions": {}})
 
         # A call file left in state "sent" means the previous process stopped
         # between sending a request and saving the answer. The provider may have
@@ -164,11 +199,15 @@ class Bridge:
             if signer == self.public_key and record.get("kind") == "response":
                 self.answered.add(record.get("request"))
             elif signer in (self.iter_public_key, self.owner_public_key) and record.get("kind") == "supersede":
+                request = record.get("request")
+                held = request in self.unresolved or deploy_id in self.allowance["decisions"]
+                if signer == self.iter_public_key and held and not self.automatic_release(deploy_id, request):
+                    continue  # refused: the hold stays until the owner's supersede names the request
                 # The wait for this request is given up and iter may ask again for the same step. Answering it now
                 # would be a provider call whose answer nobody reads, so it is treated as closed.
-                self.answered.add(record.get("request"))
-                if record.get("request") in self.unresolved:
-                    self.unresolved.discard(record.get("request"))
+                self.answered.add(request)
+                if request in self.unresolved:
+                    self.unresolved.discard(request)
                     write_durably(self.unresolved_file, json.dumps(sorted(self.unresolved)).encode())
             elif signer == self.iter_public_key and record.get("kind") == "request":
                 if well_formed(record):
@@ -196,15 +235,58 @@ class Bridge:
         resume = min([self.chain.next_height] + [height + RESCAN_OVERLAP_BLOCKS for height in self.read_from.values()])
         write_durably(self.state / "next_height", str(resume).encode())
 
+    def automatic_release(self, supersede_deploy_id, request_deploy_id):
+        """Decides once whether a supersede record signed by iter ends the hold on the request, stores the
+        decision on chain as a release record, and returns True if it was honoured. The decision is saved
+        before the release record is sent, and the hold is cleared by the caller only after that record is
+        finalized. If the record is not finalized, the error makes run() read the supersede record again,
+        and the saved decision is used."""
+        decisions = self.allowance["decisions"]
+        if supersede_deploy_id not in decisions:
+            now = time.time()
+            in_24_hours = [d for d in decisions.values() if d["decision"] == "honoured" and d["time"] > now - 24 * 3600]
+            if not self.allowance["tool_call_since_release"]:
+                decision, rule = "refused", "one-per-step"
+            elif len(in_24_hours) >= AUTOMATIC_RELEASES_PER_DAY:
+                decision, rule = "refused", "five-per-day"
+            else:
+                decision, rule = "honoured", "within-bounds"
+                self.allowance["tool_call_since_release"] = False
+            decisions[supersede_deploy_id] = {"request": request_deploy_id, "decision": decision, "rule": rule, "time": now}
+            write_durably(self.allowance_file, json.dumps(self.allowance).encode())
+        decided = decisions[supersede_deploy_id]
+        if decided.get("published"):  # the supersede record is being read again, for example after a restart
+            return decided["decision"] == "honoured"
+        saved = self.state / "releases" / supersede_deploy_id
+        if saved.exists():
+            deploy = records.deploy_from_bytes(saved.read_bytes())
+        else:
+            deploy = records.sign_record(self.client, self.key, records.release_record(
+                decided["request"], supersede_deploy_id, decided["decision"], decided["rule"]))
+            write_durably(saved, deploy.SerializeToString())
+        try:
+            self.client.send_deploy(deploy)
+            records.wait_finalized(self.client, deploy.sig.hex(), FINALIZATION_TIMEOUT_SECONDS)
+        except (DeployAdmissionRefused, RuntimeError) as error:
+            saved.unlink()  # the next pass signs a new deploy carrying the same decision
+            raise TimeoutError(f"release record for {decided['request'][:16]} was not finalized: {error}")
+        decided["published"] = True
+        write_durably(self.allowance_file, json.dumps(self.allowance).encode())
+        print(f"iter's supersede of request {decided['request'][:16]}: {decided['decision']} ({decided['rule']})", flush=True)
+        return decided["decision"] == "honoured"
+
     def answer(self, request_deploy_id, request):
         reply_file = self.state / "replies" / request_deploy_id
         if reply_file.exists():
             deploy = records.deploy_from_bytes(reply_file.read_bytes())
         else:
             response = self.response_for(request_deploy_id, request)
-            if response["outcome"] == "unknown":
+            if response["outcome"] != "answered":
                 self.unresolved.add(request_deploy_id)
                 write_durably(self.unresolved_file, json.dumps(sorted(self.unresolved)).encode())
+            elif holds_tool_call(response) and not self.allowance["tool_call_since_release"]:
+                self.allowance["tool_call_since_release"] = True  # iter's step has ended
+                write_durably(self.allowance_file, json.dumps(self.allowance).encode())
             deploy = records.sign_record(self.client, self.key, response)
             write_durably(reply_file, deploy.SerializeToString())
         # The node accepts a deploy it already holds, so sending the saved deploy

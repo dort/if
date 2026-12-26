@@ -139,12 +139,21 @@ def release_attempt():
     except FileNotFoundError:
         pass
 
+def supersede_in_progress():
+    """True if the stored attempt holds a signed supersede whose decision by the bridge has not been read."""
+    with open(CHAIN_PENDING_FILE, "r", encoding="utf-8") as file:
+        return "supersede" in json.load(file)
+
 def supersede_attempt(client, reason):
     """Gives up the stored attempt so that the next call sends a new request for the same step. A supersede
     record naming the old request is finalized on chain first, so the repeat is on record and the bridge will
-    not send the old request to the provider any more. `reason` names the rule of the loop that led to it.
+    not send the old request to the provider any more. `reason` names the rule of the loop that led to it; it is
+    not used when a signed supersede is already saved.
     The signed supersede deploy is saved in the stored attempt before it is sent. A call that follows a failed
-    one sends the saved deploy, so one decision leaves one record on chain."""
+    one sends the saved deploy, so one decision leaves one record on chain.
+    The bridge honours a supersede of Iter's only inside the owner's bounds and stores its decision as a release
+    record. Returns True if it was honoured: the stored attempt is deleted. Returns False if it was refused:
+    the stored attempt stays, and only the owner's supersede (see owner_release_watch) ends the hold."""
     records, node = client["records"], client["node"]
     with open(CHAIN_PENDING_FILE, "r", encoding="utf-8") as file:
         pending = json.load(file)
@@ -156,7 +165,13 @@ def supersede_attempt(client, reason):
         _write_pending(dict(pending, supersede=base64.b64encode(supersede.SerializeToString()).decode()))
     node.send_deploy(supersede)
     records.wait_finalized(node, supersede.sig.hex(), LLM_TIMEOUT)
+    release = records.wait_for_release(node, CHAIN_BRIDGE_PUBLIC_KEY, supersede.sig.hex(), pending["start_height"], LLM_TIMEOUT)
+    if release["decision"] != "honoured":
+        pending.pop("supersede", None)  # this proposal is settled as refused; a later one is a new record
+        _write_pending(pending)
+        return False
     os.unlink(CHAIN_PENDING_FILE)
+    return True
 
 def owner_release_watch(client):
     """Returns (deploy ID of the stored attempt's request, released). released() reads the blocks finalized since

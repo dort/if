@@ -128,7 +128,7 @@ class StoredAttemptTests(LostSubmissionReplyTests):
     unknown or while what its answer led to is unsaved. Asking again for the same step needs a
     supersede record on chain. Before, the attempt was deleted as soon as a response record was read."""
     test_same_request_is_resumed_without_a_second_provider_call = None  # the inherited case does not apply here
-    outcome, status = "answered", 200
+    outcome, status, decision = "answered", 200, "honoured"
 
     def accept(self, deploy):
         deploy_id = deploy.sig.hex()
@@ -136,6 +136,9 @@ class StoredAttemptTests(LostSubmissionReplyTests):
             return
         record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
         self.observer.add(2, deploy_id, deploy.deployer.hex(), record)
+        if record["kind"] == "supersede":  # the bridge decides on iter's supersede and stores a release record
+            self.observer.add(3, "bb" + deploy_id, "bridge", records.release_record(
+                record["request"], deploy_id, self.decision, "test-rule"))
         if record["kind"] == "request":
             self.provider_calls += 1
             body = fake_provider.COMPLETION if self.outcome == "answered" else b""
@@ -171,7 +174,7 @@ class StoredAttemptTests(LostSubmissionReplyTests):
             utils.supersede_attempt(self.client, "blocked-user-task")
         first = self.node.send_deploy.call_args.args[0]
         self.node.send_deploy.side_effect = self.accept
-        utils.supersede_attempt(self.client, "blocked-user-task")
+        self.assertTrue(utils.supersede_attempt(self.client, "blocked-user-task"))
         self.assertEqual(self.node.send_deploy.call_args.args[0].sig, first.sig)
         record = json.loads(first.term.split("deployId!(", 1)[1].removesuffix(") }"))
         self.assertEqual(record, {"kind": "supersede", "request": request_deploy_id, "reason": "blocked-user-task"})
@@ -179,6 +182,21 @@ class StoredAttemptTests(LostSubmissionReplyTests):
         response, _ = utils.chat_completion(self.client, **self.ask)
         self.assertEqual(response.id, "fake-completion")
         self.assertEqual(self.provider_calls, 2)
+
+    def test_supersede_refused_by_the_bridge_keeps_the_stored_attempt(self):
+        """The bridge honours iter's own supersede only inside the owner's bounds. Iter reads the bridge's
+        release record: after "refused" it still holds the attempt and makes no new request."""
+        self.outcome, self.status, self.decision = "unknown", 0, "refused"
+        with self.assertRaises(utils.UnresolvedAttempt):
+            utils.chat_completion(self.client, **self.ask)
+        self.assertFalse(utils.supersede_attempt(self.client, "blocked-user-task"))
+        with self.assertRaises(utils.UnresolvedAttempt):
+            utils.chat_completion(self.client, **self.ask)
+        self.assertEqual(self.provider_calls, 1)
+        refused = self.node.send_deploy.call_args_list[-2].args[0]
+        self.decision = "honoured"
+        self.assertTrue(utils.supersede_attempt(self.client, "new-user-input"))   # a later proposal is a new record
+        self.assertNotEqual(self.node.send_deploy.call_args.args[0].sig, refused.sig)
 
     def test_owner_release_of_the_stored_request_is_found_on_chain(self):
         """The owner's decision of 2026-12-26: a hold that iter's own rule does not end is ended by a supersede
@@ -242,6 +260,7 @@ class NodeOutageTests(unittest.TestCase):
         self.signer = key.get_public_key().to_hex()
         self.observer = Observer()
         self.observer.add(1, "01", "iter", records.request_record("test-session", 1, b"{}"))
+        self.published = []  # the records the bridge has stored, in order
         self.node = Mock(wraps=self.observer)
         self.node.resolve_deploy_phlo = Mock(return_value=(1, 100000))
         self.node.send_deploy = Mock(side_effect=self.publish)
@@ -260,6 +279,7 @@ class NodeOutageTests(unittest.TestCase):
 
     def publish(self, deploy):
         record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.published.append(record)
         self.observer.add(2, deploy.sig.hex(), deploy.deployer.hex(), record)
 
     def run_passes(self, count):
@@ -268,7 +288,96 @@ class NodeOutageTests(unittest.TestCase):
             self.bridge.run()
 
     def responses(self):
-        return [block.deploys[0].sig for block in self.observer.blocks.values() if block.deploys[0].deployer == self.signer]
+        return [record for record in self.published if record["kind"] == "response"]
+
+    def releases(self):
+        return [(record["request"], record["decision"], record["rule"])
+                for record in self.published if record["kind"] == "release"]
+
+    def lose_then_supersede(self, request, supersede, session):
+        """One request of iter's that the provider does not answer, then iter's own supersede of it."""
+        height = max(block.blockInfo.blockNumber for block in self.observer.blocks.values()) + 1
+        self.observer.add(height, request, "iter", records.request_record(session, 1, b"{}"))
+        self.provider.side_effect = OSError("connection closed")
+        self.run_passes(1)
+        self.provider.side_effect = None
+        self.observer.add(height + 1, supersede, "iter", records.supersede_record(request, "blocked-user-task"))
+        self.run_passes(1)
+
+    def answered_request(self, request, session, body):
+        height = max(block.blockInfo.blockNumber for block in self.observer.blocks.values()) + 1
+        self.observer.add(height, request, "iter", records.request_record(session, 1, b"{}"))
+        self.provider.return_value.__enter__.return_value.read.return_value = body
+        self.run_passes(1)
+
+    def test_one_automatic_release_per_step(self):
+        """The owner's bounds of 2026-12-26, kept by the bridge. A step ends when an answer holds a tool call.
+        Codex's case: A is lost and released by iter, B is answered without a tool call, C is lost. C belongs
+        to the same step, so iter's second release is refused, and only the owner's ends the hold."""
+        self.provider.side_effect = OSError("connection closed")
+        self.run_passes(1)                                                    # A = 01, lost
+        self.provider.side_effect = None
+        self.observer.add(3, "a1", "iter", records.supersede_record("01", "blocked-user-task"))
+        self.run_passes(1)
+        self.assertEqual(self.releases(), [("01", "honoured", "within-bounds")])
+        self.answered_request("0b", "session-b", b"{}")                        # B, answered with no tool call
+        self.lose_then_supersede("0c", "a2", "session-c")                      # C, lost; iter's second release
+        self.assertEqual(self.releases()[-1], ("0c", "refused", "one-per-step"))
+        self.bridge.lock.close()
+        self.bridge = bridge.Bridge(self.options)                              # the refusal stands after a restart
+        self.answered_request("0d", "session-d", fake_provider.COMPLETION)
+        self.assertEqual([r["request"] for r in self.responses()], ["01", "0b", "0c"])    # 0d is held behind C
+        self.observer.add(90, "b1", "owner", records.supersede_record("0c", "owner"))
+        self.run_passes(1)
+        self.assertEqual(self.responses()[-1]["request"], "0d")                # an answer with a tool call: the step ended
+        self.lose_then_supersede("0e", "a3", "session-e")
+        self.assertEqual(self.releases()[-1], ("0e", "honoured", "within-bounds"))
+        self.assertEqual(len(self.releases()), 3)                              # each decision is stored once
+
+    def test_decision_survives_a_failed_release_submission(self):
+        """The decision is saved before its record is sent. If the node does not take the record, the next
+        pass sends the same decision and counts it once."""
+        self.provider.side_effect = OSError("connection closed")
+        self.run_passes(1)
+        self.provider.side_effect = None
+        self.observer.add(3, "a1", "iter", records.supersede_record("01", "blocked-user-task"))
+        def fail_once(deploy):
+            self.node.send_deploy.side_effect = self.publish
+            raise DeploySubmissionUnknown("unknown", "node restarting")
+        self.node.send_deploy.side_effect = fail_once
+        self.run_passes(2)
+        self.assertEqual(self.releases(), [("01", "honoured", "within-bounds")])
+        decisions = json.loads((self.options.state_dir / "allowance.json").read_text())["decisions"]
+        self.assertEqual([d["decision"] for d in decisions.values()], ["honoured"])
+
+    def test_five_automatic_releases_in_24_hours(self):
+        clock = self.enterContext(patch.object(bridge.time, "time", return_value=1_000_000.0))
+        for number in range(6):
+            self.lose_then_supersede(f"1{number}", f"a{number}", f"lost-{number}")
+            self.answered_request(f"2{number}", f"answered-{number}", fake_provider.COMPLETION)
+            clock.return_value += 3600
+        decisions = [(decision, rule) for _, decision, rule in self.releases()]
+        self.assertEqual(decisions, [("honoured", "within-bounds")] * 5 + [("refused", "five-per-day")])
+        self.assertNotIn("25", [r["request"] for r in self.responses()])        # held behind the sixth lost request
+        clock.return_value += 24 * 3600
+        self.bridge.lock.close()
+        self.bridge = bridge.Bridge(self.options)                               # reads the refused supersede again
+        self.run_passes(1)
+        self.assertEqual(len(self.releases()), 6)                               # a refused release is not decided again later
+        self.observer.add(200, "af", "iter", records.supersede_record("15", "new-user-input"))
+        self.run_passes(1)
+        self.assertEqual(self.releases()[-1], ("15", "honoured", "within-bounds"))   # a new proposal, a day later
+
+    def test_rejected_outcome_is_held_like_an_unknown_one(self):
+        self.run_passes(1)                                                      # 01 answered
+        self.observer.add(5, "05", "iter", records.request_record("test-session", 1, b'{"other": "body"}'))
+        self.run_passes(1)
+        self.observer.add(6, "06", "iter", records.request_record("later-session", 1, b"{}"))
+        self.run_passes(1)
+        self.assertEqual([(r["request"], r["outcome"]) for r in self.responses()], [("01", "answered"), ("05", "rejected")])
+        self.observer.add(7, "07", "owner", records.supersede_record("05", "owner"))
+        self.run_passes(1)
+        self.assertEqual(self.responses()[-1]["request"], "06")
 
     def test_failed_read_is_repeated_and_the_request_is_served_once(self):
         self.node.get_blocks_by_heights = Mock(side_effect=[grpc.RpcError(), *[self.observer.get_blocks_by_heights(1, 1)] * 2])

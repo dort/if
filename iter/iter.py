@@ -205,48 +205,64 @@ def wait_for_supersede():
     2026-12-25). It is given up only through a supersede record on chain, and this function returns once that
     record is finalized, so that the loop's next call sends a new request.
     What leads to a supersede: the loop's own rule, once per step, when the step is work for a user (the reply
-    is blocked without the answer, or a new user message arrives while waiting). For self-chosen work, and
-    after that one automatic supersede, only the owner: shard/supersede.sh stores a supersede record signed
-    with the owner's key, which nothing in Iter's container holds, and this function finds it on chain."""
+    is blocked without the answer, or a new user message arrives while waiting). The bridge honours such a
+    supersede only inside the owner's bounds and says so in a release record. For self-chosen work, after that
+    one automatic supersede, and after one the bridge refused, only the owner ends the hold: shard/supersede.sh
+    stores a supersede record signed with the owner's key, which nothing in Iter's container holds, and this
+    function finds it on chain. While it waits, Iter answers every incoming message with the same notice,
+    without a model call."""
     global pending_event_append, automatic_supersedes
     request_deploy_id, owner_released = utils.owner_release_watch(client)
+    notice = (f"[iter] Held: a model request has an unknown outcome on chain, and I make no model call until the "
+              f"owner runs: shard/supersede.sh {request_deploy_id}")
     def released_by_owner():
         try:
             return owner_released()
         except Exception as error:  # for example the node is unreachable: the next pass reads again
             tui.failure(f"could not read the chain for the owner's supersede: {type(error).__name__}: {error}")
             return False
-    if released_by_owner():  # stored while Iter was not running
-        utils.release_attempt()
-        return
-    reason = "blocked-user-task" if not post_task_mode and automatic_supersedes == 0 else None
-    if reason is None:
-        notice = (f"[iter] Stopped: a model request has an unknown outcome on chain. Waiting for the owner to run: "
-                  f"shard/supersede.sh {request_deploy_id}")
+    def send_notice():
         for path in sorted(Path("channels").glob("*.py")):
             if not path.name.startswith("_"):
                 invoke_dynamic(path, "send", notice)  # a channel that cannot send reports an error, which is ignored
-    while reason is None:
-        if released_by_owner():
-            utils.release_attempt()
+    def supersede(reason):
+        while True:
+            try:
+                return utils.supersede_attempt(client, reason)
+            except Exception as error:  # for example the node is unreachable: try again, the decision stands
+                tui.failure(f"supersede not settled yet: {type(error).__name__}: {error}")
+                time.sleep(ERROR_RECOVERY_TIME)
+    if released_by_owner():  # stored while Iter was not running
+        utils.release_attempt()
+        return
+    if utils.supersede_in_progress():  # Iter stopped after signing a supersede and before reading the bridge's decision
+        if supersede(None):
             return
-        time.sleep(1)
-        received, user_task = receive(experience, channel_errors)
-        if received:  # kept for the step after the supersede
-            pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
-            save_loop_state()
-            if user_task and automatic_supersedes == 0:
-                reason = "new-user-input"
-    # Counted and saved before the record is sent: a stop in between must not allow a second automatic one.
-    automatic_supersedes += 1
-    save_loop_state()
+        reason = None
+    else:
+        reason = "blocked-user-task" if not post_task_mode and automatic_supersedes == 0 else None
     while True:
-        try:
-            utils.supersede_attempt(client, reason)
+        if reason is None:
+            send_notice()
+        while reason is None:
+            if released_by_owner():
+                utils.release_attempt()
+                return
+            time.sleep(1)
+            received, user_task = receive(experience, channel_errors)
+            if received:  # kept for the step after the supersede
+                pending_event_append = (pending_event_append[0] + received, pending_event_append[1] or user_task)
+                save_loop_state()
+                if user_task and automatic_supersedes == 0:
+                    reason = "new-user-input"
+                else:
+                    send_notice()
+        # Counted and saved before the record is sent: a stop in between must not allow a second automatic one.
+        automatic_supersedes += 1
+        save_loop_state()
+        if supersede(reason):
             return
-        except Exception as error:  # for example the node is unreachable: try again, the decision stands
-            tui.failure(f"supersede not recorded yet: {type(error).__name__}: {error}")
-            time.sleep(ERROR_RECOVERY_TIME)
+        reason = None  # refused by the bridge
 
 def save_experience(experience):
     with open("experience.tmp", "w", encoding="utf-8") as file:

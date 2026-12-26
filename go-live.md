@@ -353,10 +353,16 @@ When you are finished for good, also revoke the key at OpenRouter.
   a restart. Asking again needs a supersede record on chain:
   - In work on a user's task iter supersedes once by itself and asks again
     (`show-records.sh` shows `superseded by iter (reason blocked-user-task)`
-    or `new-user-input`).
+    or `new-user-input`). The bridge honours this only inside the owner's
+    bounds: once per step of iter's, and at most five times in any 24
+    hours. It stores its decision on chain, and `show-records.sh` shows
+    `iter's supersede honoured by the bridge (within-bounds)` or
+    `refused by the bridge (one-per-step)` or `(five-per-day)`. After a
+    refusal only the owner's command below ends the hold.
   - In self-chosen work, or if the repeated request ends the same way, iter
     sends one notice to its channels and waits, still running and still
-    collecting messages. The notice gives the command to let it ask again:
+    collecting messages, and answers each new message with the same notice
+    without a model call. The notice gives the command to let it ask again:
     `shard/supersede.sh` followed by the request's ID. The command stores a
     supersede record signed with the owner's key
     (`shard/create-owner-key.sh`, run once), which iter does not hold, and

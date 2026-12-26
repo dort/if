@@ -20,6 +20,14 @@ It ends the wait for the answer to that request. Signed by iter, the reason name
 the rule of iter's loop that decided. Signed by the owner (chain_llm/supersede.py),
 the reason is "owner".
 
+Release record, signed by the bridge, one for each supersede record of iter's that
+names a held request:
+    {"kind": "release", "request": <deploy ID of the request record>,
+     "supersede": <deploy ID of iter's supersede record>,
+     "decision": "honoured" or "refused", "rule": <the bound that decided>}
+The bridge honours iter's own supersede only inside the owner's bounds (see
+bridge.py). The owner's supersede needs no release record.
+
 An attempt is one call to the provider. The pair (session, attempt) names it.
 A deploy ID is the hex form of the deploy's signature.
 """
@@ -76,6 +84,12 @@ def supersede_record(request_deploy_id, reason):
     """The statement, by iter or by the owner, that the wait for the answer to a request is given up and iter
     may ask again for the same step. The bridge does not send a superseded request to the provider."""
     return {"kind": "supersede", "request": request_deploy_id, "reason": reason}
+
+
+def release_record(request_deploy_id, supersede_deploy_id, decision, rule):
+    """The bridge's decision on a supersede record signed by iter."""
+    return {"kind": "release", "request": request_deploy_id, "supersede": supersede_deploy_id,
+            "decision": decision, "rule": rule}
 
 
 def record_term(record):
@@ -208,18 +222,29 @@ class FinalizedRecords:
         return True
 
 
+def _wait_for_bridge_record(client, bridge_public_key, kind, field, deploy_id, start_height, timeout_seconds):
+    found = FinalizedRecords(client, [bridge_public_key], start_height)
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        for _, _, record in found.poll():
+            if record.get("kind") == kind and record.get(field) == deploy_id:
+                return record
+        time.sleep(2)
+    raise TimeoutError(f"no finalized {kind} record for {field} {deploy_id[:16]} after {timeout_seconds}s")
+
+
 def wait_for_response(client, bridge_public_key, request_deploy_id, start_height, timeout_seconds):
     """Waits for the bridge's finalized response record to the given request and returns it.
 
     `start_height` is a block height no higher than the block that holds the request."""
-    responses = FinalizedRecords(client, [bridge_public_key], start_height)
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        for _, _, record in responses.poll():
-            if record.get("kind") == "response" and record.get("request") == request_deploy_id:
-                return record
-        time.sleep(2)
-    raise TimeoutError(f"no finalized response to request {request_deploy_id[:16]} after {timeout_seconds}s")
+    return _wait_for_bridge_record(client, bridge_public_key, "response", "request", request_deploy_id,
+                                   start_height, timeout_seconds)
+
+
+def wait_for_release(client, bridge_public_key, supersede_deploy_id, start_height, timeout_seconds):
+    """Waits for the bridge's finalized release record for the given supersede record of iter's and returns it."""
+    return _wait_for_bridge_record(client, bridge_public_key, "release", "supersede", supersede_deploy_id,
+                                   start_height, timeout_seconds)
 
 
 def call_provider_through_chain(client, key, bridge_public_key, session, attempt, body, timeout_seconds):

@@ -85,8 +85,11 @@ class ListingTests(unittest.TestCase):
         self.observer.add(3, "03", "iter", records.supersede_record("01", "blocked-user-task"))
         self.observer.add(4, "04", "owner", records.supersede_record("01", "owner"))
         self.observer.add(5, "05", "someone else", records.supersede_record("01", "owner"))
-        _, text = self.listing()
-        self.assertIn("superseded by iter (reason blocked-user-task) and by the owner (reason owner), response", text)
+        self.observer.add(6, "06", "bridge", records.release_record("01", "03", "refused", "one-per-step"))
+        status, text = self.listing()
+        self.assertEqual(status, 0)
+        self.assertIn("superseded by iter (reason blocked-user-task); iter's supersede refused by the bridge "
+                      "(one-per-step); the owner (reason owner), response", text)
 
     def test_two_responses_to_one_request_are_both_shown_and_flagged(self):
         """Reproduced by Codex: the listing kept one response per request and showed a clean result."""
