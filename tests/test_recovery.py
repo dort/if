@@ -226,8 +226,9 @@ class NodeOutageTests(unittest.TestCase):
         options = SimpleNamespace(state_dir=state, signing_key_file=state / "signing.key", iter_public_key="iter",
                                   provider_url="http://fake/chat/completions", provider_key_file=None,
                                   send_attempt_headers=False, start_height=1, node_grpc_address="unused:40421")
+        self.options = options
         self.bridge = bridge.Bridge(options)
-        self.addCleanup(self.bridge.lock.close)
+        self.addCleanup(lambda: self.bridge.lock.close())
 
     def publish(self, deploy):
         record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
@@ -252,6 +253,25 @@ class NodeOutageTests(unittest.TestCase):
         self.run_passes(1)
         self.assertEqual(self.provider.call_count, 0)
         self.assertEqual(len(self.responses()), 0)
+
+    def test_no_later_request_is_sent_while_an_unknown_outcome_is_not_superseded(self):
+        """The owner's decision of 2026-12-25, enforced outside iter: after an unknown outcome the provider
+        is not called again for iter until a supersede record names that request."""
+        self.provider.side_effect = OSError("connection closed")
+        self.run_passes(1)                                    # request 01: the provider gives no reply
+        self.provider.side_effect = None
+        self.observer.add(3, "03", "iter", records.request_record("other-session", 1, b"{}"))
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)         # request 03 was not sent
+        self.assertEqual(len(self.responses()), 1)            # and has no response record
+        self.bridge.lock.close()
+        self.bridge = bridge.Bridge(self.options)             # a restarted bridge still holds it
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)
+        self.observer.add(4, "04", "iter", records.supersede_record("01", "file-request"))
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 2)         # request 03 is served after the supersede
+        self.assertEqual(len(self.responses()), 2)
 
     def test_failed_submission_resends_the_saved_answer(self):
         def fail_once(deploy):

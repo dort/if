@@ -359,6 +359,15 @@ When you are finished for good, also revoke the key at OpenRouter.
     collecting messages. Run `shard/supersede-attempt.sh` to let it ask
     again. If OpenRouter did serve the first request you pay for the step
     twice.
+- **The bridge log says `holding request ...`.** An earlier request has an
+  `unknown` outcome and no supersede record, and iter has sent a later
+  request anyway. The bridge sends no later request to the provider until a
+  supersede record names the earlier one. This is the same rule iter's loop
+  keeps; the bridge keeps it too, so it holds even if the files in iter's
+  work directory are lost or changed. `shard/supersede-attempt.sh` (or iter's
+  own rule) releases it. The bridge remembers the unresolved requests in
+  `unresolved.json` in its state directory. Unknown outcomes from before the
+  bridge had this rule are not held.
 - **iter shows `TimeoutError` or a connection error and keeps running.** It
   is still waiting for the same attempt and does not send a new request for
   it. If the bridge is running and has the key, this resolves by itself.

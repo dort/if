@@ -5,6 +5,12 @@ request body to the provider once, and stores the provider's answer on chain as
 a response record. A request is sent to the provider only after the deploy that
 recorded it is finalized.
 
+After a call whose outcome is unknown (the provider may have served it and its
+answer cannot be read), no later request from iter is sent to the provider until
+a supersede record signed by iter names the request with the unknown outcome.
+Iter's own loop keeps the same rule. The bridge keeps it too, so that the rule
+does not depend on the files in iter's work directory.
+
 Usage:
     python -m chain_llm.bridge --state-dir DIR --node-grpc-address 127.0.0.1:40421 \
         --signing-key-file FILE --iter-public-key HEX --provider-url URL \
@@ -13,6 +19,7 @@ Usage:
 State kept on disk under --state-dir, so that a restart never repeats a call:
     calls/<session>.<attempt>.json   one file per provider call, created before the call
     replies/<request deploy ID>      the signed response deploy, saved before it is sent
+    unresolved.json                  request deploy IDs with outcome "unknown" that no supersede record names yet
     next_height                      where reading the chain resumes
     lock                             held by the running bridge; a second bridge on the same directory exits
 """
@@ -104,6 +111,12 @@ class Bridge:
         self.client = records.connect(arguments.node_grpc_address)
         self.requests = {}          # request deploy ID -> request record, finalized and not yet answered on chain
         self.answered = set()       # request deploy IDs that have a finalized response record or supersede record
+        # Request deploy IDs answered with outcome "unknown" and not named by a supersede record. While there
+        # is one, later requests are held. A state directory from before this rule has no such file, and
+        # unknown outcomes older than the file are not held against iter.
+        self.unresolved_file = self.state / "unresolved.json"
+        self.unresolved = set(json.loads(self.unresolved_file.read_text())) if self.unresolved_file.exists() else set()
+        self.held = set()           # held requests already reported in the log
 
         # A call file left in state "sent" means the previous process stopped
         # between sending a request and saving the answer. The provider may have
@@ -150,12 +163,22 @@ class Bridge:
                 # Iter has given up this request and may ask again for the same step. Answering it now
                 # would be a provider call whose answer nobody reads, so it is treated as closed.
                 self.answered.add(record.get("request"))
+                if record.get("request") in self.unresolved:
+                    self.unresolved.discard(record.get("request"))
+                    write_durably(self.unresolved_file, json.dumps(sorted(self.unresolved)).encode())
             elif signer == self.iter_public_key and record.get("kind") == "request":
                 if well_formed(record):
                     self.requests[deploy_id] = record
                 else:
                     print(f"ignoring malformed request record in deploy {deploy_id[:16]}", file=sys.stderr)
-        for deploy_id in [d for d in self.requests if d not in self.answered]:
+        for deploy_id in [d for d in self.requests if d not in self.answered]:   # in the order they are on chain
+            # A request whose answer is already saved is published in any case: no provider call is left to make.
+            if self.unresolved - {deploy_id} and not (self.state / "replies" / deploy_id).exists():
+                if deploy_id not in self.held:
+                    self.held.add(deploy_id)
+                    print(f"holding request {deploy_id[:16]}: request(s) {sorted(d[:16] for d in self.unresolved)} "
+                          "have an unknown outcome and no supersede record", flush=True)
+                continue
             self.answer(deploy_id, self.requests[deploy_id])
         for deploy_id in self.answered:
             self.requests.pop(deploy_id, None)
@@ -166,7 +189,11 @@ class Bridge:
         if reply_file.exists():
             deploy = records.deploy_from_bytes(reply_file.read_bytes())
         else:
-            deploy = records.sign_record(self.client, self.key, self.response_for(request_deploy_id, request))
+            response = self.response_for(request_deploy_id, request)
+            if response["outcome"] == "unknown":
+                self.unresolved.add(request_deploy_id)
+                write_durably(self.unresolved_file, json.dumps(sorted(self.unresolved)).encode())
+            deploy = records.sign_record(self.client, self.key, response)
             write_durably(reply_file, deploy.SerializeToString())
         # The node accepts a deploy it already holds, so sending the saved deploy
         # again after a restart does not create a second response record.
