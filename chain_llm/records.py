@@ -42,7 +42,7 @@ import base64
 import re
 import time
 
-from f1r3fly.client import F1r3flyClient
+from f1r3fly.client import F1r3flyClient, F1r3flyClientException
 from f1r3fly.par import par_value
 from f1r3fly.pb.CasperMessage_pb2 import DeployDataProto
 from f1r3fly.pb.DeployServiceCommon_pb2 import (
@@ -64,7 +64,6 @@ PHLO_BASE = 100_000
 # no escaping, so they are restricted to characters that need none.
 _SAFE_VALUE = re.compile(r"[A-Za-z0-9+/=_.:-]*\Z")
 _UNLIMITED_MESSAGE_SIZE = (("grpc.max_send_message_length", -1), ("grpc.max_receive_message_length", -1))
-_SCAN_CHUNK_BLOCKS = 50
 # States in which a deploy has ended without storing a record.
 _NO_RECORD_STATES = (DEPLOY_STATE_FAILED, DEPLOY_STATE_EXPIRED, DEPLOY_STATE_REJECTED)
 
@@ -171,53 +170,76 @@ def read_record(client, deploy_id, block_hash):
 
 
 class FinalizedRecords:
-    """Finds finalized records signed by given keys, by reading blocks in height order.
+    """Finds finalized records signed by given keys, by following parent links from the last finalized block.
 
     `signers` are public keys in hex. A deploy counts only if it is signed by one
     of them, did not fail, and its finalization status is "finalized".
 
+    Several blocks exist at one height: each validator proposes one, and a block
+    names every block of the height before as a parent. The blocks of one height
+    do not reach a node at the same moment, so a height cannot be counted as read
+    when the node returns some block for it. Each poll therefore starts at the
+    node's last finalized block and follows the parents until it meets blocks it
+    has read, or blocks below `from_height`. A block is read when it has become an
+    ancestor of a finalized block, whenever it reached the node.
+
     `next_height` is the lowest block height that may still hold an undelivered
-    record. A caller that saves it and passes it back as `from_height` after a
-    restart is given every record at or above that height again, so the caller
-    must recognise records it has already handled by deploy ID.
+    record, as far as this reader can tell. A caller that saves it and passes it
+    back as `from_height` after a restart is given every record at or above that
+    height again, so the caller must recognise records it has already handled by
+    deploy ID. `lowest_read` is the lowest height of a block read by the latest
+    poll, or `next_height` as it was before that poll if it read no block: every
+    record that poll returned lies at or above it.
     """
 
     def __init__(self, client, signers, from_height):
         self.client = client
         self.signers = set(signers)
+        self.from_height = from_height
         self.next_height = from_height
+        self.lowest_read = from_height
         self._settled_blocks = set()
+        self._unsettled = {}  # block hash -> a height at or above the block's: blocks to read again
 
     def poll(self):
-        """Returns [(deploy_id, signer, record)] for records finalized since the last call."""
+        """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
+        newest = self.client.last_finalized_block()
+        blocks, unsettled = {newest.blockInfo.blockHash: newest}, {}
+        to_visit = [(block_hash, newest.blockInfo.blockNumber) for block_hash in newest.blockInfo.parentsHashList]
+        to_visit += list(self._unsettled.items())
+        while to_visit:
+            block_hash, height_at_or_above = to_visit.pop()
+            if block_hash in self._settled_blocks or block_hash in blocks:
+                continue
+            try:
+                block = self.client.show_block(block_hash)
+            except F1r3flyClientException:
+                # The node does not serve this block (not received yet, or deleted by a node that
+                # deletes old blocks). It is asked for again in the next poll.
+                unsettled[block_hash] = height_at_or_above
+                continue
+            if block.blockInfo.blockNumber < self.from_height:
+                continue
+            blocks[block_hash] = block
+            to_visit += [(parent, block.blockInfo.blockNumber - 1) for parent in block.blockInfo.parentsHashList]
         found = []
-        tip = self.client.show_blocks(1)[0].blockNumber
-        lowest_unsettled = None
-        for start in range(self.next_height, tip + 1, _SCAN_CHUNK_BLOCKS):
-            end = min(start + _SCAN_CHUNK_BLOCKS - 1, tip)
-            # Every height up to the tip holds at least one block. A height the
-            # node returned no block for was read incompletely and is read again.
-            returned, pending = set(), set()
-            for light in self.client.get_blocks_by_heights(start, end):
-                returned.add(light.blockNumber)
-                if light.blockHash in self._settled_blocks:
-                    continue
-                if self._read_block(light.blockHash, found):
-                    self._settled_blocks.add(light.blockHash)
-                else:
-                    pending.add(light.blockNumber)
-            unsettled = (set(range(start, end + 1)) - returned) | pending
-            if unsettled and lowest_unsettled is None:
-                lowest_unsettled = min(unsettled)
-        self.next_height = tip + 1 if lowest_unsettled is None else lowest_unsettled
+        for block_hash, block in sorted(blocks.items(), key=lambda item: item[1].blockInfo.blockNumber):
+            if block_hash in self._settled_blocks:
+                continue  # the last finalized block itself, read by an earlier poll
+            if self._read_block(block_hash, block, found):
+                self._settled_blocks.add(block_hash)
+            else:
+                unsettled[block_hash] = block.blockInfo.blockNumber
+        self.lowest_read = min([block.blockInfo.blockNumber for block in blocks.values()] + [self.next_height])
+        self._unsettled = unsettled
+        self.next_height = min(list(unsettled.values()) + [newest.blockInfo.blockNumber + 1])
         return found
 
-    def _read_block(self, block_hash, found):
+    def _read_block(self, block_hash, block, found):
         """Appends the block's finalized records to `found`. Returns False if the
         node does not yet give a final answer for a deploy in the block, in which
         case nothing is appended and the block is read again."""
-        deploys = [d for d in self.client.show_block(block_hash).deploys
-                   if d.deployer in self.signers and not d.errored]
+        deploys = [d for d in block.deploys if d.deployer in self.signers and not d.errored]
         block_records = []
         for deploy in deploys:
             status = self.client.deploy_finalization_status(deploy.sig)

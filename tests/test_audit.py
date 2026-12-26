@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from f1r3fly.client import RhoDataPayload
+from f1r3fly.client import F1r3flyClientException, RhoDataPayload
 from f1r3fly.crypto import PrivateKey
 from f1r3fly.pb import DeployServiceCommon_pb2 as pb
 from f1r3fly.pb.RhoTypes_pb2 import Par
@@ -40,6 +40,7 @@ class Observer:
     def __init__(self):
         self.node = pb.Status(isReadOnly=True, isReady=True, shardId="root")
         self.blocks = {}
+        self.unserved = set()  # hashes of blocks the node does not serve at the moment
         self.states = {}
         self.data = {}
 
@@ -54,6 +55,10 @@ class Observer:
         self.data[deploy_id, block_hash] = RhoDataPayload(par=[as_par(record)])
         return block
 
+    def add_on_top(self, deploy_id, signer, record):
+        """A block above every block so far, as a newly proposed block is."""
+        return self.add(max(b.blockInfo.blockNumber for b in self.blocks.values()) + 1, deploy_id, signer, record)
+
     def status(self):
         return self.node
 
@@ -64,8 +69,27 @@ class Observer:
     def get_blocks_by_heights(self, low, high):
         return [b.blockInfo for b in reversed(self.blocks.values()) if low <= b.blockInfo.blockNumber <= high]
 
+    # The reader follows parent links from the last finalized block. Here every block names all blocks of
+    # the nearest lower height as its parents, as on the shard, and the last finalized block is an empty
+    # block above all others.
+    LAST_FINALIZED = "ff" * 32
+
+    def _parents(self, height):
+        below = [b.blockInfo.blockNumber for b in self.blocks.values() if b.blockInfo.blockNumber < height]
+        return [h for h, b in self.blocks.items() if below and b.blockInfo.blockNumber == max(below)]
+
+    def last_finalized_block(self):
+        height = max(b.blockInfo.blockNumber for b in self.blocks.values())
+        return pb.BlockInfo(blockInfo=pb.LightBlockInfo(
+            blockHash=self.LAST_FINALIZED, blockNumber=height, isFinalized=True, parentsHashList=self._parents(height + 1)))
+
     def show_block(self, block_hash):
-        return self.blocks[block_hash]
+        if block_hash in self.unserved:
+            raise F1r3flyClientException(f"Block {block_hash} is not available")
+        block = pb.BlockInfo()
+        block.CopyFrom(self.blocks[block_hash])
+        block.blockInfo.parentsHashList[:] = self._parents(block.blockInfo.blockNumber)
+        return block
 
     def is_finalized(self, block_hash):
         return self.blocks[block_hash].blockInfo.isFinalized

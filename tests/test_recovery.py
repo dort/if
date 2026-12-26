@@ -49,9 +49,9 @@ class LostSubmissionReplyTests(unittest.TestCase):
         deploy_id = deploy.sig.hex()
         if deploy_id not in self.observer.states:
             request = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
-            self.observer.add(2, deploy_id, deploy.deployer.hex(), request)
+            self.observer.add_on_top(deploy_id, deploy.deployer.hex(), request)
             self.provider_calls += 1
-            self.observer.add(3, "aa" + deploy_id, "bridge", records.response_record(
+            self.observer.add_on_top("aa" + deploy_id, "bridge", records.response_record(
                 deploy_id, request["session"], request["attempt"], "answered", 200, fake_provider.COMPLETION))
         if self.lose_reply:
             self.lose_reply = False
@@ -81,8 +81,8 @@ class RefusedResendOfFinalizedRequestTests(LostSubmissionReplyTests):
         if deploy_id in self.observer.states:
             raise DeployAdmissionRefused.__new__(DeployAdmissionRefused)  # deploy_expired
         request = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
-        self.observer.add(2, deploy_id, deploy.deployer.hex(), request)
-        self.answer = lambda: self.observer.add(3, "aa" + deploy_id, "bridge", records.response_record(
+        self.observer.add_on_top(deploy_id, deploy.deployer.hex(), request)
+        self.answer = lambda: self.observer.add_on_top("aa" + deploy_id, "bridge", records.response_record(
             deploy_id, request["session"], request["attempt"], "answered", 200, fake_provider.COMPLETION))
 
     def test_same_request_is_resumed_without_a_second_provider_call(self):
@@ -110,7 +110,7 @@ class RefusedResendOfPendingRequestTests(RefusedResendOfFinalizedRequestTests):
 
         def answer():
             self.observer.states[deploy_id].state = records.DEPLOY_STATE_FINALIZED
-            self.observer.add(3, "aa" + deploy_id, "bridge", records.response_record(
+            self.observer.add_on_top("aa" + deploy_id, "bridge", records.response_record(
                 deploy_id, request["session"], request["attempt"], "answered", 200, fake_provider.COMPLETION))
         self.answer = answer
 
@@ -135,14 +135,14 @@ class StoredAttemptTests(LostSubmissionReplyTests):
         if deploy_id in self.observer.states:
             return
         record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
-        self.observer.add(2, deploy_id, deploy.deployer.hex(), record)
+        self.observer.add_on_top(deploy_id, deploy.deployer.hex(), record)
         if record["kind"] == "supersede":  # the bridge decides on iter's supersede and stores a release record
-            self.observer.add(3, "bb" + deploy_id, "bridge", records.release_record(
+            self.observer.add_on_top("bb" + deploy_id, "bridge", records.release_record(
                 record["request"], deploy_id, self.decision, "test-rule"))
         if record["kind"] == "request":
             self.provider_calls += 1
             body = fake_provider.COMPLETION if self.outcome == "answered" else b""
-            self.observer.add(3, "aa" + deploy_id, "bridge", records.response_record(
+            self.observer.add_on_top("aa" + deploy_id, "bridge", records.response_record(
                 deploy_id, record["session"], record["attempt"], self.outcome, self.status, body))
 
     def setUp(self):
@@ -317,7 +317,7 @@ class NodeOutageTests(unittest.TestCase):
     def publish(self, deploy):
         record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
         self.published.append(record)
-        self.observer.add(2, deploy.sig.hex(), deploy.deployer.hex(), record)
+        self.observer.add_on_top(deploy.sig.hex(), deploy.deployer.hex(), record)
 
     def run_passes(self, count):
         with patch.object(bridge.time, "sleep", side_effect=[None] * (count - 1) + [SystemExit]), \
@@ -389,6 +389,7 @@ class NodeOutageTests(unittest.TestCase):
 
     def test_five_automatic_releases_in_24_hours(self):
         clock = self.enterContext(patch.object(bridge.time, "time", return_value=1_000_000.0))
+        self.run_passes(1)                                                      # request 01 is answered
         for number in range(6):
             self.lose_then_supersede(f"1{number}", f"a{number}", f"lost-{number}")
             self.answered_request(f"2{number}", f"answered-{number}", fake_provider.COMPLETION)
@@ -509,7 +510,7 @@ class OwnerRecordCommandTests(unittest.TestCase):
 
     def publish(self, deploy):
         record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
-        self.observer.add(4, deploy.sig.hex(), deploy.deployer.hex(), record)
+        self.observer.add_on_top(deploy.sig.hex(), deploy.deployer.hex(), record)
 
     def test_supersede_names_the_request_and_is_signed_once(self):
         self.node.send_deploy.side_effect = DeploySubmissionUnknown("unknown", "connection reset")

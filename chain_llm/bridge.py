@@ -194,8 +194,9 @@ class Bridge:
     def serve_new_records(self):
         # Read every record up to the newest block before answering anything,
         # so that a request whose response is already on chain is not answered twice.
-        read_from = self.chain.next_height
-        for deploy_id, signer, record in self.chain.poll():
+        found = self.chain.poll()
+        read_from = self.chain.lowest_read  # every record in `found` lies at or above this height
+        for deploy_id, signer, record in found:
             if signer == self.public_key and record.get("kind") == "response":
                 self.answered.add(record.get("request"))
             elif signer in (self.iter_public_key, self.owner_public_key) and record.get("kind") == "supersede":

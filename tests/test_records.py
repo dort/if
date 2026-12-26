@@ -12,18 +12,40 @@ REQUEST = records.request_record("test-session", 1, b"{}")
 
 
 class IncompleteReadTests(unittest.TestCase):
-    def test_height_missing_from_a_read_is_read_again(self):
-        """Reproduced by Codex: the node returned heights 1 and 3, the reader moved
-        past height 2, and a request that became visible there was never delivered."""
+    def test_block_the_node_does_not_serve_yet_is_read_again(self):
+        """Reproduced by Codex with the reader that scanned by height: the node returned heights 1 and 3,
+        the reader moved past height 2, and a request there was never delivered. The reader now follows
+        parent links: a parent the node does not serve yet is asked for again, and the saved height stays
+        at or below it."""
         observer = Observer()
         observer.add(1, "00", "nobody", {"kind": "other"})
+        missing = observer.add(2, "02", "iter", REQUEST).blockInfo.blockHash
         observer.add(3, "03", "nobody", {"kind": "other"})
+        observer.unserved.add(missing)
         reader = records.FinalizedRecords(observer, ["iter"], 1)
         self.assertEqual(reader.poll(), [])
         self.assertEqual(reader.next_height, 2)
-        observer.add(2, "02", "iter", REQUEST)
+        observer.unserved.clear()
         self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["02"])
         self.assertEqual(reader.next_height, 4)
+        self.assertEqual(reader.lowest_read, 1)
+
+
+class SiblingBlockTests(unittest.TestCase):
+    """Seen on the live shard on 2026-12-26: a finalized request record in block 51339 was never delivered to
+    the bridge, and iter waited for hours. Every validator proposes a block at each height. The block with
+    the request was 334 KB, its two siblings 15 KB. The reader counted a height as read once the node
+    returned any block for it, so a sibling that reached the node a moment later was never read."""
+
+    def test_block_that_arrives_after_its_sibling_at_the_same_height_is_read(self):
+        observer = Observer()
+        observer.add(1, "00", "nobody", {"kind": "other"})
+        observer.add(2, "aa", "nobody", {"kind": "other"})      # a small block at height 2 is there first
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        self.assertEqual(reader.poll(), [])
+        observer.add(2, "02", "iter", REQUEST)                  # the large sibling at height 2 arrives
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["02"])
+        self.assertEqual(reader.poll(), [])
 
 
 class UnreadyDeployTests(unittest.TestCase):
