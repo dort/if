@@ -273,6 +273,33 @@ class NodeOutageTests(unittest.TestCase):
         self.assertEqual(self.provider.call_count, 2)         # request 03 is served after the supersede
         self.assertEqual(len(self.responses()), 2)
 
+    def test_held_request_is_served_after_a_restart_many_blocks_later(self):
+        """Found by Codex in review: the saved reading height passed a held request, and a restart
+        more than RESCAN_OVERLAP_BLOCKS later never read it again."""
+        self.provider.side_effect = OSError("connection closed")
+        self.run_passes(1)                                    # request 01: the provider gives no reply
+        self.provider.side_effect = None
+        self.observer.add(3, "03", "iter", records.request_record("other-session", 1, b"{}"))
+        self.observer.add(4, "04", "iter", records.request_record("other-session", 2, b"{}"))
+        self.run_passes(1)                                    # 03 and 04 are held
+        for height in range(5, 5 + 3 * bridge.RESCAN_OVERLAP_BLOCKS):
+            self.observer.add(height, f"{height:02x}00", "someone else", {})
+        self.run_passes(1)
+        self.bridge.lock.close()
+        self.bridge = bridge.Bridge(self.options)
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 1)         # still held after the restart
+        tip = 5 + 3 * bridge.RESCAN_OVERLAP_BLOCKS
+        self.observer.add(tip, "aa", "iter", records.supersede_record("04", "file-request"))   # 04 given up while held
+        self.observer.add(tip + 1, "bb", "iter", records.supersede_record("01", "file-request"))
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 2)         # 03 is served once, 04 never
+        self.bridge.lock.close()
+        self.bridge = bridge.Bridge(self.options)             # with nothing left unanswered, reading resumes near the tip
+        self.assertGreater(self.bridge.chain.next_height, 4)
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 2)
+
     def test_failed_submission_resends_the_saved_answer(self):
         def fail_once(deploy):
             if self.node.send_deploy.call_count == 1:

@@ -20,7 +20,7 @@ State kept on disk under --state-dir, so that a restart never repeats a call:
     calls/<session>.<attempt>.json   one file per provider call, created before the call
     replies/<request deploy ID>      the signed response deploy, saved before it is sent
     unresolved.json                  request deploy IDs with outcome "unknown" that no supersede record names yet
-    next_height                      where reading the chain resumes
+    next_height                      where reading the chain resumes; it never passes a request that is not yet answered
     lock                             held by the running bridge; a second bridge on the same directory exits
 """
 import argparse
@@ -111,6 +111,7 @@ class Bridge:
         self.client = records.connect(arguments.node_grpc_address)
         self.requests = {}          # request deploy ID -> request record, finalized and not yet answered on chain
         self.answered = set()       # request deploy IDs that have a finalized response record or supersede record
+        self.read_from = {}         # request deploy ID -> a height at or below the block that holds the request
         # Request deploy IDs answered with outcome "unknown" and not named by a supersede record. While there
         # is one, later requests are held. A state directory from before this rule has no such file, and
         # unknown outcomes older than the file are not held against iter.
@@ -156,6 +157,7 @@ class Bridge:
     def serve_new_records(self):
         # Read every record up to the newest block before answering anything,
         # so that a request whose response is already on chain is not answered twice.
+        read_from = self.chain.next_height
         for deploy_id, signer, record in self.chain.poll():
             if signer == self.public_key and record.get("kind") == "response":
                 self.answered.add(record.get("request"))
@@ -169,6 +171,7 @@ class Bridge:
             elif signer == self.iter_public_key and record.get("kind") == "request":
                 if well_formed(record):
                     self.requests[deploy_id] = record
+                    self.read_from.setdefault(deploy_id, read_from)
                 else:
                     print(f"ignoring malformed request record in deploy {deploy_id[:16]}", file=sys.stderr)
         for deploy_id in [d for d in self.requests if d not in self.answered]:   # in the order they are on chain
@@ -182,7 +185,12 @@ class Bridge:
             self.answer(deploy_id, self.requests[deploy_id])
         for deploy_id in self.answered:
             self.requests.pop(deploy_id, None)
-        write_durably(self.state / "next_height", str(self.chain.next_height).encode())
+            self.read_from.pop(deploy_id, None)
+        # A request that is held, or whose response deploy was not finalized, exists only in this process's
+        # memory. The saved height stays where a restarted bridge, which reads from RESCAN_OVERLAP_BLOCKS
+        # before it, reads every such request again.
+        resume = min([self.chain.next_height] + [height + RESCAN_OVERLAP_BLOCKS for height in self.read_from.values()])
+        write_durably(self.state / "next_height", str(resume).encode())
 
     def answer(self, request_deploy_id, request):
         reply_file = self.state / "replies" / request_deploy_id
