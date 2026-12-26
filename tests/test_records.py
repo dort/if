@@ -67,7 +67,8 @@ class ListingTests(unittest.TestCase):
         self.observer.add(2, "02", "bridge", records.response_record("01", "test-session", 1, "answered", 200, b"{}"))
 
     def listing(self, *options):
-        arguments = ["show_records", "--iter-public-key", "iter", "--bridge-public-key", "bridge", *options]
+        arguments = ["show_records", "--iter-public-key", "iter", "--bridge-public-key", "bridge",
+                     "--owner-public-key", "owner", *options]
         out = io.StringIO()
         with patch.object(records, "connect", return_value=self.observer), patch.object(sys, "argv", arguments), \
                 redirect_stdout(out):
@@ -79,6 +80,13 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("1 request records, 0 without a response record, read from block 1 through block 2", text)
         self.assertNotIn("INCONSISTENT", text)
+
+    def test_supersede_records_name_who_signed_them(self):
+        self.observer.add(3, "03", "iter", records.supersede_record("01", "blocked-user-task"))
+        self.observer.add(4, "04", "owner", records.supersede_record("01", "owner"))
+        self.observer.add(5, "05", "someone else", records.supersede_record("01", "owner"))
+        _, text = self.listing()
+        self.assertIn("superseded by iter (reason blocked-user-task) and by the owner (reason owner), response", text)
 
     def test_two_responses_to_one_request_are_both_shown_and_flagged(self):
         """Reproduced by Codex: the listing kept one response per request and showed a clean result."""

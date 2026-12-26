@@ -206,20 +206,30 @@ def wait_for_supersede():
     record is finalized, so that the loop's next call sends a new request.
     What leads to a supersede: the loop's own rule, once per step, when the step is work for a user (the reply
     is blocked without the answer, or a new user message arrives while waiting). For self-chosen work, and
-    after that one automatic supersede, only the file utils.SUPERSEDE_FILE, which shard/supersede-attempt.sh
-    creates. The file does not prove who asked: anything that can write to the work directory can create it."""
+    after that one automatic supersede, only the owner: shard/supersede.sh stores a supersede record signed
+    with the owner's key, which nothing in Iter's container holds, and this function finds it on chain."""
     global pending_event_append, automatic_supersedes
+    request_deploy_id, owner_released = utils.owner_release_watch(client)
+    def released_by_owner():
+        try:
+            return owner_released()
+        except Exception as error:  # for example the node is unreachable: the next pass reads again
+            tui.failure(f"could not read the chain for the owner's supersede: {type(error).__name__}: {error}")
+            return False
+    if released_by_owner():  # stored while Iter was not running
+        utils.release_attempt()
+        return
     reason = "blocked-user-task" if not post_task_mode and automatic_supersedes == 0 else None
     if reason is None:
-        notice = "[iter] Stopped: a model request has an unknown outcome on chain. Waiting for a supersede (shard/supersede-attempt.sh)."
+        notice = (f"[iter] Stopped: a model request has an unknown outcome on chain. Waiting for the owner to run: "
+                  f"shard/supersede.sh {request_deploy_id}")
         for path in sorted(Path("channels").glob("*.py")):
             if not path.name.startswith("_"):
                 invoke_dynamic(path, "send", notice)  # a channel that cannot send reports an error, which is ignored
     while reason is None:
-        if os.path.exists(utils.SUPERSEDE_FILE):
-            os.unlink(utils.SUPERSEDE_FILE)
-            reason = "file-request"
-            break
+        if released_by_owner():
+            utils.release_attempt()
+            return
         time.sleep(1)
         received, user_task = receive(experience, channel_errors)
         if received:  # kept for the step after the supersede
@@ -227,10 +237,9 @@ def wait_for_supersede():
             save_loop_state()
             if user_task and automatic_supersedes == 0:
                 reason = "new-user-input"
-    if reason != "file-request":
-        # Counted and saved before the record is sent: a stop in between must not allow a second automatic one.
-        automatic_supersedes += 1
-        save_loop_state()
+    # Counted and saved before the record is sent: a stop in between must not allow a second automatic one.
+    automatic_supersedes += 1
+    save_loop_state()
     while True:
         try:
             utils.supersede_attempt(client, reason)

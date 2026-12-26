@@ -16,4 +16,5 @@ keys="${IF_KEYS_DIR:-$(cd ../../../.. && pwd)/learning_mcp/iterfly-keys}"
 exec docker run --rm --network host --entrypoint python if-bridge -m chain_llm.show_records \
     --iter-public-key "$(cat "$keys/iter.public.key")" \
     --bridge-public-key "$(cat "$keys/bridge.public.key")" \
+    --owner-public-key "$(cat "${IF_OWNER_KEY_DIR:-$HOME/.config/iterfly}/owner.public.key")" \
     --start-height "$height" "$@"

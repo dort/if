@@ -17,8 +17,8 @@ from pathlib import Path
 CHAIN_NODE_GRPC_ADDRESS = os.getenv("CHAIN_NODE_GRPC_ADDRESS", "127.0.0.1:40411")  # Iter's own node (validator1's deploy queue)
 CHAIN_SIGNING_KEY_FILE = os.getenv("CHAIN_SIGNING_KEY_FILE", "")  # file holding Iter's private key in hex
 CHAIN_BRIDGE_PUBLIC_KEY = os.getenv("CHAIN_BRIDGE_PUBLIC_KEY", "")  # only response records signed by this key are accepted
+CHAIN_OWNER_PUBLIC_KEY = os.getenv("CHAIN_OWNER_PUBLIC_KEY", "")  # the owner's supersede records are signed by this key; Iter has no access to its private part
 CHAIN_PENDING_FILE = "chain_pending.json"  # the stored attempt: kept until release_attempt or supersede_attempt
-SUPERSEDE_FILE = "supersede_attempt"  # created with shard/supersede-attempt.sh to give up the stored attempt
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "500"))  # seconds to wait for each of: request finalized, response finalized
 MODEL = os.getenv("LLM_MODEL", "qwen/qwen4-35b-a3b")
 BACKUP_MODEL = os.getenv("LLM_BACKUP_MODEL", "")
@@ -142,15 +142,35 @@ def release_attempt():
 def supersede_attempt(client, reason):
     """Gives up the stored attempt so that the next call sends a new request for the same step. A supersede
     record naming the old request is finalized on chain first, so the repeat is on record and the bridge will
-    not send the old request to the provider any more. `reason` names what led to it: "file-request" (SUPERSEDE_FILE
-    was created) or a rule of the loop."""
+    not send the old request to the provider any more. `reason` names the rule of the loop that led to it.
+    The signed supersede deploy is saved in the stored attempt before it is sent. A call that follows a failed
+    one sends the saved deploy, so one decision leaves one record on chain."""
     records, node = client["records"], client["node"]
     with open(CHAIN_PENDING_FILE, "r", encoding="utf-8") as file:
-        request = records.deploy_from_bytes(base64.b64decode(json.load(file)["deploy"]))
-    supersede = records.sign_record(node, client["key"], records.supersede_record(request.sig.hex(), reason))
+        pending = json.load(file)
+    if "supersede" in pending:
+        supersede = records.deploy_from_bytes(base64.b64decode(pending["supersede"]))
+    else:
+        request = records.deploy_from_bytes(base64.b64decode(pending["deploy"]))
+        supersede = records.sign_record(node, client["key"], records.supersede_record(request.sig.hex(), reason))
+        _write_pending(dict(pending, supersede=base64.b64encode(supersede.SerializeToString()).decode()))
     node.send_deploy(supersede)
     records.wait_finalized(node, supersede.sig.hex(), LLM_TIMEOUT)
     os.unlink(CHAIN_PENDING_FILE)
+
+def owner_release_watch(client):
+    """Returns (deploy ID of the stored attempt's request, released). released() reads the blocks finalized since
+    its last call and returns True once a supersede record signed with the owner's key names that request. The
+    owner stores such a record with shard/supersede.sh. Iter cannot: it does not hold the owner's key."""
+    records = client["records"]
+    with open(CHAIN_PENDING_FILE, "r", encoding="utf-8") as file:
+        pending = json.load(file)
+    request_deploy_id = records.deploy_from_bytes(base64.b64decode(pending["deploy"])).sig.hex()
+    reader = records.FinalizedRecords(client["node"], [CHAIN_OWNER_PUBLIC_KEY], pending["start_height"])
+    def released():
+        return any(record.get("kind") == "supersede" and record.get("request") == request_deploy_id
+                   for _, _, record in reader.poll())
+    return request_deploy_id, released
 
 def chat_completion(client, model=None, backup_model=None, **kwargs):
     """Returns (response, used_model). Primary first, backup if no message returned."""

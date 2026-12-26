@@ -8,7 +8,7 @@ to one request, a response to an unknown request, a repeated attempt number);
 the exit status is then 1.
 
 Usage:
-    python -m chain_llm.show_records --iter-public-key HEX --bridge-public-key HEX \
+    python -m chain_llm.show_records --iter-public-key HEX --bridge-public-key HEX --owner-public-key HEX \
         [--observer-grpc-address 127.0.0.1:40451] [--start-height N] [--session ID] [--bodies]
 """
 import argparse
@@ -22,6 +22,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--iter-public-key", required=True)
     parser.add_argument("--bridge-public-key", required=True)
+    parser.add_argument("--owner-public-key", required=True)
     parser.add_argument("--observer-grpc-address", default="127.0.0.1:40451")
     parser.add_argument("--start-height", type=int, default=1, help="lowest block height to read")
     parser.add_argument("--session", help="show only this session")
@@ -29,8 +30,8 @@ def main():
     arguments = parser.parse_args()
 
     observer = records.connect(arguments.observer_grpc_address)
-    reader = records.FinalizedRecords(observer, [arguments.iter_public_key, arguments.bridge_public_key],
-                                      arguments.start_height)
+    reader = records.FinalizedRecords(observer, [arguments.iter_public_key, arguments.bridge_public_key,
+                                                 arguments.owner_public_key], arguments.start_height)
     found = reader.poll()
     # Below next_height every block was read and none held a deploy still waiting for finalization.
     found_through = reader.next_height - 1
@@ -38,8 +39,11 @@ def main():
     for deploy_id, signer, record in found:
         if signer == arguments.bridge_public_key and record.get("kind") == "response":
             responses.setdefault(record.get("request"), []).append((deploy_id, record))
-    superseded = {record.get("request"): record.get("reason") for _, signer, record in found
-                  if signer == arguments.iter_public_key and record.get("kind") == "supersede"}
+    signers = {arguments.iter_public_key: "iter", arguments.owner_public_key: "the owner"}
+    superseded = {}  # request deploy ID -> ["iter (reason ...)" or "the owner (reason owner)"]
+    for _, signer, record in found:
+        if signer in signers and record.get("kind") == "supersede":
+            superseded.setdefault(record.get("request"), []).append(f"{signers[signer]} (reason {record.get('reason')})")
     requests = [(deploy_id, record) for deploy_id, signer, record in found
                 if signer == arguments.iter_public_key and record.get("kind") == "request"
                 and arguments.session in (None, record.get("session"))]
@@ -54,7 +58,7 @@ def main():
         attempts[attempt] = deploy_id
         answers = responses.pop(deploy_id, [])
         if deploy_id in superseded:
-            line += f", superseded by iter (reason {superseded[deploy_id]})"
+            line += ", superseded by " + " and by ".join(sorted(superseded[deploy_id]))
         if not answers:
             unanswered += 1
             print(line + ", no response record")

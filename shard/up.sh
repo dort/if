@@ -11,6 +11,10 @@
 # repository: in ../learning_mcp/iterfly-keys beside this repository, or in the
 # directory named by IF_KEYS_DIR. See the README.md in that directory.
 #
+# The owner's key is kept apart from those, in ~/.config/iterfly or in the
+# directory named by IF_OWNER_KEY_DIR, and is created with
+# shard/create-owner-key.sh. Only its public part is read here.
+#
 # Usage:
 #   shard/up.sh          start the shard and wait until every service is ready
 #   shard/up.sh bridge   build and start the bridge beside validator2 (the shard must be up);
@@ -58,7 +62,9 @@ grep -q 'enable-block-store-gc = false' conf/keep-all-blocks.conf ||
 export KEYS_DIR="${IF_KEYS_DIR:-$(cd ../../../.. && pwd)/learning_mcp/iterfly-keys}"
 export ITER_PUBLIC_KEY="$(cat "$KEYS_DIR/iter.public.key" 2>/dev/null || true)"
 export BRIDGE_PUBLIC_KEY="$(cat "$KEYS_DIR/bridge.public.key" 2>/dev/null || true)"
+export OWNER_PUBLIC_KEY="$(cat "${IF_OWNER_KEY_DIR:-$HOME/.config/iterfly}/owner.public.key" 2>/dev/null || true)"
 require_keys() {
+    [ -n "$OWNER_PUBLIC_KEY" ] || { echo "No owner key yet. Create it with shard/create-owner-key.sh" >&2; exit 1; }
     for file in iter.private.key iter.public.key bridge.private.key bridge.public.key; do
         [ -s "$KEYS_DIR/$file" ] || { echo "Signing key file missing: $KEYS_DIR/$file" >&2; exit 1; }
     done
@@ -87,13 +93,14 @@ case "$1" in
             printf '\nBRIDGE_START_HEIGHT=%s\n' "$((height + 1))" >> .env
         fi
         docker build -q -f ../../../chain_llm/Dockerfile -t if-bridge ../../.. 2>/dev/null
-        # The accounts of iter's and the bridge's keys pay for their deploys. They
+        # The accounts of iter's, the bridge's and the owner's keys pay for their deploys. They
         # are funded from the account of the development key in row 2 of
         # keys.txt ("public key,private key,address"), which holds funds from genesis.
         sed -n '2p' resources/keys.txt | cut -d, -f2 > funding.key
         docker run --rm --network host -v "$PWD/funding.key:/run/funding.key:ro" --entrypoint python if-bridge \
             -m chain_llm.fund --from-key-file /run/funding.key \
-            --to-public-key "$ITER_PUBLIC_KEY" --to-public-key "$BRIDGE_PUBLIC_KEY"
+            --to-public-key "$ITER_PUBLIC_KEY" --to-public-key "$BRIDGE_PUBLIC_KEY" \
+            --to-public-key "$OWNER_PUBLIC_KEY"
         $compose up -d bridge
         echo "The bridge is waiting for the provider key. Run shard/enter-provider-key.sh in your own terminal."
         exit 0 ;;

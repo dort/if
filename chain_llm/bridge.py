@@ -7,13 +7,13 @@ recorded it is finalized.
 
 After a call whose outcome is unknown (the provider may have served it and its
 answer cannot be read), no later request from iter is sent to the provider until
-a supersede record signed by iter names the request with the unknown outcome.
+a supersede record signed by iter or by the owner names the request with the unknown outcome.
 Iter's own loop keeps the same rule. The bridge keeps it too, so that the rule
 does not depend on the files in iter's work directory.
 
 Usage:
     python -m chain_llm.bridge --state-dir DIR --node-grpc-address 127.0.0.1:40421 \
-        --signing-key-file FILE --iter-public-key HEX --provider-url URL \
+        --signing-key-file FILE --iter-public-key HEX --owner-public-key HEX --provider-url URL \
         [--provider-key-file FILE] [--start-height N] [--send-attempt-headers]
 
 State kept on disk under --state-dir, so that a restart never repeats a call:
@@ -105,6 +105,7 @@ class Bridge:
         self.key = PrivateKey.from_hex(Path(arguments.signing_key_file).read_text().strip())
         self.public_key = self.key.get_public_key().to_hex()
         self.iter_public_key = arguments.iter_public_key
+        self.owner_public_key = arguments.owner_public_key
         self.provider_url = arguments.provider_url
         self.provider_key = wait_for_provider_key(Path(arguments.provider_key_file)) if arguments.provider_key_file else None
         self.send_attempt_headers = arguments.send_attempt_headers
@@ -137,7 +138,8 @@ class Bridge:
             from_height = max(self.start_height, int(height_file.read_text()) - RESCAN_OVERLAP_BLOCKS)
         else:
             from_height = self.start_height
-        return records.FinalizedRecords(self.client, [self.iter_public_key, self.public_key], from_height)
+        return records.FinalizedRecords(self.client, [self.iter_public_key, self.owner_public_key, self.public_key],
+                                        from_height)
 
     def run(self):
         while True:
@@ -161,8 +163,8 @@ class Bridge:
         for deploy_id, signer, record in self.chain.poll():
             if signer == self.public_key and record.get("kind") == "response":
                 self.answered.add(record.get("request"))
-            elif signer == self.iter_public_key and record.get("kind") == "supersede":
-                # Iter has given up this request and may ask again for the same step. Answering it now
+            elif signer in (self.iter_public_key, self.owner_public_key) and record.get("kind") == "supersede":
+                # The wait for this request is given up and iter may ask again for the same step. Answering it now
                 # would be a provider call whose answer nobody reads, so it is treated as closed.
                 self.answered.add(record.get("request"))
                 if record.get("request") in self.unresolved:
@@ -179,8 +181,10 @@ class Bridge:
             if self.unresolved - {deploy_id} and not (self.state / "replies" / deploy_id).exists():
                 if deploy_id not in self.held:
                     self.held.add(deploy_id)
-                    print(f"holding request {deploy_id[:16]}: request(s) {sorted(d[:16] for d in self.unresolved)} "
-                          "have an unknown outcome and no supersede record", flush=True)
+                    print(f"holding request {deploy_id[:16]}: an earlier request has an unknown outcome and no "
+                          "supersede record. The owner ends the hold with:", flush=True)
+                    for unresolved in sorted(self.unresolved):
+                        print(f"  shard/supersede.sh {unresolved}", flush=True)
                 continue
             self.answer(deploy_id, self.requests[deploy_id])
         for deploy_id in self.answered:
@@ -271,6 +275,8 @@ def main():
     parser.add_argument("--node-grpc-address", required=True, help="host:port of the gRPC API of the bridge's own node")
     parser.add_argument("--signing-key-file", required=True, help="file holding the bridge's private key in hex")
     parser.add_argument("--iter-public-key", required=True, help="hex public key whose request records are served")
+    parser.add_argument("--owner-public-key", required=True,
+                        help="hex public key of the owner, whose supersede records are accepted beside iter's")
     parser.add_argument("--provider-url", required=True, help="full URL of the chat completions endpoint")
     parser.add_argument("--provider-key-file",
                         help="file holding the provider API key; the bridge waits until it exists. Omit for a provider that needs none")

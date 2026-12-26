@@ -15,7 +15,7 @@ import grpc
 from f1r3fly.client import DeployAdmissionRefused, DeploySubmissionUnknown
 from f1r3fly.crypto import PrivateKey
 
-from chain_llm import bridge, fake_provider, records
+from chain_llm import bridge, fake_provider, records, supersede
 from tests.test_audit import Observer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "iter"))
@@ -164,13 +164,39 @@ class StoredAttemptTests(LostSubmissionReplyTests):
                 utils.chat_completion(self.client, **self.ask)
         self.assertEqual(self.provider_calls, 1)
         request_deploy_id = self.node.send_deploy.call_args.args[0].sig.hex()
-        utils.supersede_attempt(self.client, "file-request")
-        supersede = json.loads(self.node.send_deploy.call_args.args[0].term.split("deployId!(", 1)[1].removesuffix(") }"))
-        self.assertEqual(supersede, {"kind": "supersede", "request": request_deploy_id, "reason": "file-request"})
+        # The node does not answer the first time. The retry sends the deploy signed the first time, so one
+        # decision leaves one record (found by Codex in review: it was signed again).
+        self.node.send_deploy.side_effect = DeploySubmissionUnknown("unknown", "connection reset")
+        with self.assertRaises(DeploySubmissionUnknown):
+            utils.supersede_attempt(self.client, "blocked-user-task")
+        first = self.node.send_deploy.call_args.args[0]
+        self.node.send_deploy.side_effect = self.accept
+        utils.supersede_attempt(self.client, "blocked-user-task")
+        self.assertEqual(self.node.send_deploy.call_args.args[0].sig, first.sig)
+        record = json.loads(first.term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.assertEqual(record, {"kind": "supersede", "request": request_deploy_id, "reason": "blocked-user-task"})
         self.outcome, self.status = "answered", 200
         response, _ = utils.chat_completion(self.client, **self.ask)
         self.assertEqual(response.id, "fake-completion")
         self.assertEqual(self.provider_calls, 2)
+
+    def test_owner_release_of_the_stored_request_is_found_on_chain(self):
+        """The owner's decision of 2026-12-26: a hold that iter's own rule does not end is ended by a supersede
+        record signed with the owner's key, which iter cannot reach. Iter reads it from the chain."""
+        self.enterContext(patch.object(utils, "CHAIN_OWNER_PUBLIC_KEY", "owner"))
+        self.outcome, self.status = "unknown", 0
+        with self.assertRaises(utils.UnresolvedAttempt):
+            utils.chat_completion(self.client, **self.ask)
+        request_deploy_id = self.node.send_deploy.call_args.args[0].sig.hex()
+        named, released = utils.owner_release_watch(self.client)
+        self.assertEqual(named, request_deploy_id)
+        self.assertFalse(released())
+        self.observer.add(4, "04", "owner", records.supersede_record("another-request", "owner"))
+        self.observer.add(5, "05", self.client["key"].get_public_key().to_hex(),
+                          records.supersede_record(request_deploy_id, "owner"))  # signed with iter's key: not the owner's
+        self.assertFalse(released())
+        self.observer.add(6, "06", "owner", records.supersede_record(request_deploy_id, "owner"))
+        self.assertTrue(released())
 
     def test_error_status_from_the_provider_is_a_known_outcome(self):
         self.status = 500
@@ -187,7 +213,8 @@ class SharedStateDirectoryTests(unittest.TestCase):
         (state / "signing.key").write_text(PrivateKey.generate().to_hex())
         options = SimpleNamespace(state_dir=state, signing_key_file=state / "signing.key", iter_public_key="iter",
                                   provider_url="http://fake/chat/completions", provider_key_file=None,
-                                  send_attempt_headers=False, start_height=1, node_grpc_address="unused:40421")
+                                  send_attempt_headers=False, start_height=1, node_grpc_address="unused:40421",
+                                  owner_public_key="owner")
         with patch.object(records, "connect", return_value=Mock()):
             first = bridge.Bridge(options)
             call_file = state / "calls" / "test-session.1.json"
@@ -225,7 +252,8 @@ class NodeOutageTests(unittest.TestCase):
         self.provider = self.enterContext(patch("urllib.request.urlopen", return_value=reply))
         options = SimpleNamespace(state_dir=state, signing_key_file=state / "signing.key", iter_public_key="iter",
                                   provider_url="http://fake/chat/completions", provider_key_file=None,
-                                  send_attempt_headers=False, start_height=1, node_grpc_address="unused:40421")
+                                  send_attempt_headers=False, start_height=1, node_grpc_address="unused:40421",
+                                  owner_public_key="owner")
         self.options = options
         self.bridge = bridge.Bridge(options)
         self.addCleanup(lambda: self.bridge.lock.close())
@@ -249,7 +277,7 @@ class NodeOutageTests(unittest.TestCase):
         self.assertEqual(len(self.responses()), 1)
 
     def test_superseded_request_is_not_sent_to_the_provider(self):
-        self.observer.add(1, "02", "iter", records.supersede_record("01", "file-request"))
+        self.observer.add(1, "02", "iter", records.supersede_record("01", "blocked-user-task"))
         self.run_passes(1)
         self.assertEqual(self.provider.call_count, 0)
         self.assertEqual(len(self.responses()), 0)
@@ -268,7 +296,10 @@ class NodeOutageTests(unittest.TestCase):
         self.bridge = bridge.Bridge(self.options)             # a restarted bridge still holds it
         self.run_passes(2)
         self.assertEqual(self.provider.call_count, 1)
-        self.observer.add(4, "04", "iter", records.supersede_record("01", "file-request"))
+        self.observer.add(4, "04", "someone else", records.supersede_record("01", "owner"))
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 1)         # a supersede signed by neither iter nor the owner changes nothing
+        self.observer.add(5, "05", "owner", records.supersede_record("01", "owner"))
         self.run_passes(1)
         self.assertEqual(self.provider.call_count, 2)         # request 03 is served after the supersede
         self.assertEqual(len(self.responses()), 2)
@@ -290,8 +321,8 @@ class NodeOutageTests(unittest.TestCase):
         self.run_passes(1)
         self.assertEqual(self.provider.call_count, 1)         # still held after the restart
         tip = 5 + 3 * bridge.RESCAN_OVERLAP_BLOCKS
-        self.observer.add(tip, "aa", "iter", records.supersede_record("04", "file-request"))   # 04 given up while held
-        self.observer.add(tip + 1, "bb", "iter", records.supersede_record("01", "file-request"))
+        self.observer.add(tip, "aa", "iter", records.supersede_record("04", "new-user-input"))   # 04 given up while held
+        self.observer.add(tip + 1, "bb", "owner", records.supersede_record("01", "owner"))
         self.run_passes(1)
         self.assertEqual(self.provider.call_count, 2)         # 03 is served once, 04 never
         self.bridge.lock.close()
@@ -311,6 +342,46 @@ class NodeOutageTests(unittest.TestCase):
         self.assertEqual(first.args[0].SerializeToString(), second.args[0].SerializeToString())
         self.assertEqual(self.provider.call_count, 1)
         self.assertEqual(len(self.responses()), 1)
+
+
+class OwnerSupersedeCommandTests(unittest.TestCase):
+    """shard/supersede.sh: the owner names a request and a supersede record signed with the owner's key is stored."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.saved = Path(work.name) / "supersedes"
+        self.observer = Observer()
+        self.observer.add(1, "01", "iter", records.request_record("test-session", 1, b"{}"))
+        self.observer.add(2, "02", "someone else", records.request_record("test-session", 1, b"{}"))
+        self.observer.add(3, "03", "iter", records.supersede_record("01", "blocked-user-task"))
+        self.node = Mock(wraps=self.observer)
+        self.node.resolve_deploy_phlo = Mock(return_value=(1, 100000))
+        self.node.send_deploy = Mock(side_effect=self.publish)
+        self.key = PrivateKey.generate()
+
+    def publish(self, deploy):
+        record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.observer.add(4, deploy.sig.hex(), deploy.deployer.hex(), record)
+
+    def test_supersede_names_the_request_and_is_signed_once(self):
+        self.node.send_deploy.side_effect = DeploySubmissionUnknown("unknown", "connection reset")
+        with self.assertRaises(DeploySubmissionUnknown):
+            supersede.supersede(self.node, self.key, "iter", self.saved, "01")
+        first = self.node.send_deploy.call_args.args[0]
+        self.node.send_deploy.side_effect = self.publish
+        supersede.supersede(self.node, self.key, "iter", self.saved, "01")
+        second = self.node.send_deploy.call_args.args[0]
+        self.assertEqual(first.sig, second.sig)
+        self.assertEqual(second.deployer.hex(), self.key.get_public_key().to_hex())
+        record = json.loads(second.term.split("deployId!(", 1)[1].removesuffix(") }"))
+        self.assertEqual(record, {"kind": "supersede", "request": "01", "reason": "owner"})
+
+    def test_only_a_finalized_request_record_of_iters_can_be_named(self):
+        for not_a_request_of_iters in ("02", "03", "ff"):
+            with self.assertRaises(SystemExit):
+                supersede.supersede(self.node, self.key, "iter", self.saved, not_a_request_of_iters)
+        self.node.send_deploy.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -14,6 +14,12 @@ Response record, signed by the bridge:
      "status": <HTTP status, 0 if there was none>,
      "body": <base64 of the HTTP response body, "" if there was none>}
 
+Supersede record, signed by iter or by the owner:
+    {"kind": "supersede", "request": <deploy ID of the request record>, "reason": <word>}
+It ends the wait for the answer to that request. Signed by iter, the reason names
+the rule of iter's loop that decided. Signed by the owner (chain_llm/supersede.py),
+the reason is "owner".
+
 An attempt is one call to the provider. The pair (session, attempt) names it.
 A deploy ID is the hex form of the deploy's signature.
 """
@@ -67,8 +73,8 @@ def response_record(request_deploy_id, session, attempt, outcome, status=0, body
 
 
 def supersede_record(request_deploy_id, reason):
-    """Iter's statement that it has given up waiting for the answer to a request and may ask again for the
-    same step. The bridge does not send a superseded request to the provider."""
+    """The statement, by iter or by the owner, that the wait for the answer to a request is given up and iter
+    may ask again for the same step. The bridge does not send a superseded request to the provider."""
     return {"kind": "supersede", "request": request_deploy_id, "reason": reason}
 
 

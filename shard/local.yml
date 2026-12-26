@@ -75,6 +75,9 @@ services:
       - --signing-key-file=/run/bridge_signing.key
       # Only request records signed by iter's key are served.
       - --iter-public-key=${ITER_PUBLIC_KEY}
+      # Supersede records are accepted from iter's key and from the owner's key
+      # (shard/create-owner-key.sh). The owner's private key is in no container.
+      - --owner-public-key=${OWNER_PUBLIC_KEY}
       - --provider-url=${PROVIDER_URL:-https://openrouter.ai/api/v1/chat/completions}
       - --provider-key-file=/run/provider-key/key
       # Written to .env by "up.sh bridge" the first time the bridge is started on a chain.
@@ -94,7 +97,7 @@ services:
     depends_on: [deploy-queue1]
     # Not restarted automatically: stopping iter is the owner's way to stop
     # spending. When an attempt's outcome is unknown iter keeps running and
-    # waits for a supersede (shard/supersede-attempt.sh); see iter.py.
+    # waits for the owner's supersede record (shard/supersede.sh); see iter.py.
     restart: "no"
     # iter's full-screen terminal interface. Use it with: docker attach rnode.iter
     # Leave it running with Ctrl-p Ctrl-q.
@@ -115,6 +118,9 @@ services:
       - CHAIN_SIGNING_KEY_FILE=/run/iter_signing.key
       # Only response records signed by the bridge's key are accepted.
       - CHAIN_BRIDGE_PUBLIC_KEY=${BRIDGE_PUBLIC_KEY}
+      # Only supersede records signed by the owner's key end a hold that iter's
+      # own rule does not end.
+      - CHAIN_OWNER_PUBLIC_KEY=${OWNER_PUBLIC_KEY}
       - LLM_MODEL=${LLM_MODEL:-qwen/qwen4-35b-a3b}
       # Pacing. iter pauses SLOW_STEP_DELAY seconds after the model calls nop
       # and after every step of self-chosen work. A pause ends within a second

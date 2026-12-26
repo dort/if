@@ -71,7 +71,8 @@ class Observer:
         return self.blocks[block_hash].blockInfo.isFinalized
 
     def deploy_finalization_status(self, deploy_id):
-        return self.states[deploy_id]
+        # the node reports "pending", with no block, for a deploy it has never seen
+        return self.states.get(deploy_id, pb.DeployFinalizationStatusInfo(state=pb.DEPLOY_STATE_PENDING))
 
     def get_data_at_deploy_id(self, deploy_id, block_hash):
         return self.data[deploy_id, block_hash]
@@ -254,7 +255,8 @@ class BridgeRecoveryTests(unittest.TestCase):
         self.signer = key.get_public_key().to_hex()
         (work / "signing.key").write_text(key.to_hex())
         self.options = SimpleNamespace(state_dir=work, signing_key_file=work / "signing.key",
-                                       iter_public_key="iter", provider_url="http://fake/chat/completions",
+                                       iter_public_key="iter", owner_public_key="owner",
+                                       provider_url="http://fake/chat/completions",
                                        provider_key_file=None, send_attempt_headers=True, start_height=1,
                                        node_grpc_address="unused:40421", node_grpc_port=40421)
         self.log = work / "provider.jsonl"

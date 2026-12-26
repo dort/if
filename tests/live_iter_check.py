@@ -92,6 +92,8 @@ def start_bridge():
         [sys.executable, "-m", "chain_llm.bridge", "--state-dir", str(work / "state"),
          "--node-grpc-address", BRIDGE_NODE, "--signing-key-file", str(work / "bridge.key"),
          "--iter-public-key", iter_public_key,
+         # No owner takes part in this check. The bridge needs the public key of one, so a new key is made.
+         "--owner-public-key", PrivateKey.generate().get_public_key().to_hex(),
          # Requests left unanswered on chain by earlier runs are not served.
          "--start-height", str(start_height),
          "--provider-url", f"http://127.0.0.1:{PROVIDER_PORT}/chat/completions", "--send-attempt-headers"],
