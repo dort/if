@@ -14,4 +14,9 @@ WORKDIR /app
 RUN useradd --uid 10001 --no-create-home bridge && mkdir /var/lib/bridge && chown bridge /var/lib/bridge
 USER bridge
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# The revision of this repository the image was built from, set by shard/up.sh. It is readable inside
+# the container (echo $IF_REVISION) and from the host (shard/show-revision.sh).
+ARG IF_REVISION=unrecorded
+ENV IF_REVISION=$IF_REVISION
+LABEL if.revision=$IF_REVISION
 ENTRYPOINT ["python", "-m", "chain_llm.bridge"]

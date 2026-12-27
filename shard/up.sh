@@ -35,6 +35,11 @@ READY_DEADLINE_SECONDS=300
 
 cd "$(dirname "$0")"
 
+# The revision each image is built from is recorded in the image (see the Dockerfiles). A checkout with
+# uncommitted changes to tracked files is marked, because the commit alone then does not describe the image.
+IF_REVISION="$(git rev-parse HEAD)"
+[ -z "$(git status --porcelain --untracked-files=no)" ] || IF_REVISION="$IF_REVISION-with-uncommitted-changes"
+
 if [ ! -d upstream/.git ]; then
     git init -q upstream
     git -C upstream remote add origin https://github.com/F1R3FLY-io/f1r3node-rust.git
@@ -92,7 +97,7 @@ case "$1" in
             [ -n "$height" ] || { echo "Could not read the last finalized block from the observer." >&2; exit 1; }
             printf '\nBRIDGE_START_HEIGHT=%s\n' "$((height + 1))" >> .env
         fi
-        docker build -q -f ../../../chain_llm/Dockerfile -t if-bridge ../../.. 2>/dev/null
+        docker build -q --build-arg IF_REVISION="$IF_REVISION" -f ../../../chain_llm/Dockerfile -t if-bridge ../../.. 2>/dev/null
         # The accounts of iter's, the bridge's and the owner's keys pay for their deploys. They
         # are funded from the account of the development key in row 2 of
         # keys.txt ("public key,private key,address"), which holds funds from genesis.
@@ -113,12 +118,12 @@ case "$1" in
             exit 1
         fi
         require_keys
-        docker build -q -f ../../iter.Dockerfile -t if-iter ../../.. 2>/dev/null
+        docker build -q --build-arg IF_REVISION="$IF_REVISION" -f ../../iter.Dockerfile -t if-iter ../../.. 2>/dev/null
         $compose up -d iter
         echo "iter is running. Use it with: docker attach rnode.iter   (leave with Ctrl-p Ctrl-q)"
         exit 0 ;;
     telegram)
-        docker build -q -f ../../../chat_relay/Dockerfile -t if-telegram-relay ../../.. 2>/dev/null
+        docker build -q --build-arg IF_REVISION="$IF_REVISION" -f ../../../chat_relay/Dockerfile -t if-telegram-relay ../../.. 2>/dev/null
         $compose up -d telegram
         echo "The relay is waiting for the bot token. Run shard/enter-telegram-token.sh in your own terminal."
         exit 0 ;;

@@ -9,4 +9,9 @@ COPY chat_relay/telegram_relay.py /app/telegram_relay.py
 RUN useradd --uid 10003 --no-create-home relay
 USER relay
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# The revision of this repository the image was built from, set by shard/up.sh. It is readable inside
+# the container (echo $IF_REVISION) and from the host (shard/show-revision.sh).
+ARG IF_REVISION=unrecorded
+ENV IF_REVISION=$IF_REVISION
+LABEL if.revision=$IF_REVISION
 ENTRYPOINT ["python", "/app/telegram_relay.py"]
