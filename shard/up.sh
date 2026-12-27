@@ -17,6 +17,9 @@
 #
 # Usage:
 #   shard/up.sh          start the shard and wait until every service is ready
+#   shard/up.sh pin [COMMIT]  choose the commit of this repository that the bridge, iter and the relay
+#                        are built from (default: the checkout's HEAD). Do this once per rollout,
+#                        with the commit that was reviewed; the three builds below all use it
 #   shard/up.sh bridge   build and start the bridge beside validator2 (the shard must be up);
 #                        then enter the provider key with shard/enter-provider-key.sh
 #   shard/up.sh iter     build and start iter beside validator1 (the shard must be up);
@@ -34,11 +37,6 @@ NODES="boot validator1 validator2 validator3 readonly"
 READY_DEADLINE_SECONDS=300
 
 cd "$(dirname "$0")"
-
-# The revision each image is built from is recorded in the image (see the Dockerfiles). A checkout with
-# uncommitted changes to tracked files is marked, because the commit alone then does not describe the image.
-IF_REVISION="$(git rev-parse HEAD)"
-[ -z "$(git status --porcelain --untracked-files=no)" ] || IF_REVISION="$IF_REVISION-with-uncommitted-changes"
 
 if [ ! -d upstream/.git ]; then
     git init -q upstream
@@ -75,7 +73,28 @@ require_keys() {
     done
 }
 
+# The bridge, iter and the relay are built from one commit of this repository, chosen with "up.sh pin" and
+# kept in the file rollout-revision beside .env. Each image is built from that commit's tracked files only
+# (git archive), so files in the checkout that are untracked, ignored or changed since do not get into an
+# image, and a commit pulled between two builds does not make the images differ. The commit is recorded in
+# the image (see the Dockerfiles) and shown by shard/show-revision.sh.
+repository="$(cd ../../.. && pwd)"
+build() {  # build DOCKERFILE-PATH-IN-THE-REPOSITORY IMAGE
+    IF_REVISION="$(cat rollout-revision 2>/dev/null)"
+    [ -n "$IF_REVISION" ] || { echo "Choose the commit to build from first: shard/up.sh pin [COMMIT]" >&2; exit 1; }
+    git -C "$repository" archive --format=tar "$IF_REVISION" |
+        docker build -q --build-arg IF_REVISION="$IF_REVISION" -f "$1" -t "$2" - >/dev/null ||
+        { echo "Building $2 from $IF_REVISION failed." >&2; exit 1; }
+    echo "$2 built from $IF_REVISION"
+}
+
 case "$1" in
+    pin)
+        commit="$(git -C "$repository" rev-parse --verify "${2:-HEAD}^{commit}")" || exit 1
+        echo "$commit" > rollout-revision
+        echo "The bridge, iter and the relay will be built from:"
+        git -C "$repository" log --format='    %H%n    %s' -1 "$commit"
+        exit 0 ;;
     down)
         $compose down
         exit 0 ;;
@@ -97,7 +116,7 @@ case "$1" in
             [ -n "$height" ] || { echo "Could not read the last finalized block from the observer." >&2; exit 1; }
             printf '\nBRIDGE_START_HEIGHT=%s\n' "$((height + 1))" >> .env
         fi
-        docker build -q --build-arg IF_REVISION="$IF_REVISION" -f ../../../chain_llm/Dockerfile -t if-bridge ../../.. 2>/dev/null
+        build chain_llm/Dockerfile if-bridge
         # The accounts of iter's, the bridge's and the owner's keys pay for their deploys. They
         # are funded from the account of the development key in row 2 of
         # keys.txt ("public key,private key,address"), which holds funds from genesis.
@@ -118,12 +137,12 @@ case "$1" in
             exit 1
         fi
         require_keys
-        docker build -q --build-arg IF_REVISION="$IF_REVISION" -f ../../iter.Dockerfile -t if-iter ../../.. 2>/dev/null
+        build shard/iter.Dockerfile if-iter
         $compose up -d iter
         echo "iter is running. Use it with: docker attach rnode.iter   (leave with Ctrl-p Ctrl-q)"
         exit 0 ;;
     telegram)
-        docker build -q --build-arg IF_REVISION="$IF_REVISION" -f ../../../chat_relay/Dockerfile -t if-telegram-relay ../../.. 2>/dev/null
+        build chat_relay/Dockerfile if-telegram-relay
         $compose up -d telegram
         echo "The relay is waiting for the bot token. Run shard/enter-telegram-token.sh in your own terminal."
         exit 0 ;;
