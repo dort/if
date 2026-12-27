@@ -12,8 +12,10 @@ for container in rnode.bridge rnode.iter iter-telegram; do
         echo "$container: no such container"
         continue
     fi
-    revision=$(docker inspect -f '{{index .Config.Labels "if.revision"}}' "$container") ||
+    # One inspection gives the revision, the state and the start time, and its failure is not hidden.
+    line=$(docker inspect -f '{{index .Config.Labels "if.revision"}}|{{.State.Status}}|{{.State.StartedAt}}' "$container") ||
         { echo "$container: exists, and docker could not inspect it" >&2; exit 1; }
-    state=$(docker inspect -f '{{.State.Status}} since {{.State.StartedAt}}' "$container" | cut -c1-33)
-    echo "$container: ${revision:-unrecorded} ($state)"
+    revision=${line%%|*}
+    rest=${line#*|}
+    echo "$container: ${revision:-unrecorded} (${rest%%|*} since ${rest#*|})"
 done

@@ -574,7 +574,7 @@ while True:
                     utils.save_tool_progress(request_deploy_id, tool_progress)
             if mark and mark["state"] == "finished":
                 experience += [{"role": "tool", "tool_call_id": tool_call.id, "content": mark["content"]}]
-                tui.tool_call(tool_name, "(not run again after the restart)", mark["content"], False)
+                tui.tool_call(tool_name, "(not run again after the restart)", mark["content"], bool(mark.get("failed")))
                 continue
             tool_progress[call_number:] = [{"state": "started", "tool": tool_name, "start": os.urandom(8).hex(),
                                             "arguments": tool_call.function.arguments,
@@ -617,7 +617,9 @@ while True:
         # arguments were invalid, or that failed, has told the model so in its result and ends nothing (found
         # by Codex in a comparison with another implementation of this loop). The marks hold every call of
         # the answer, also when the step was completed before a restart.
-        called_nop = any(mark["tool"] == "nop" and mark["state"] == "finished" and not mark["failed"]
+        # A mark written by a revision before this rule has no "failed" field. It does not show that the
+        # call succeeded, so it ends nothing: the task is kept (found by Codex in review).
+        called_nop = any(mark["tool"] == "nop" and mark["state"] == "finished" and mark.get("failed") is False
                          for mark in tool_progress)
         pause = called_nop or post_task_mode or autonomous_steps >= MAX_FAST_STEPS
         if called_nop:
