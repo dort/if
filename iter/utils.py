@@ -225,7 +225,7 @@ def owner_tool_call_watch(client, call, start):
 
 def load_tool_progress(request_deploy_id):
     """Returns the marks for the tool calls in the answer to the given request, in the order of the calls:
-    {"state": "started", "tool", "start", "arguments", "revision"} or {"state": "finished", "tool", "content"}. Marks left by another
+    {"state": "started", "tool", "start", "arguments", "revision"} or {"state": "finished", "tool", "failed", "content"}. Marks left by another
     request are not returned."""
     try:
         with open(TOOL_PROGRESS_FILE, "r", encoding="utf-8") as file:

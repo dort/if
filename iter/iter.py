@@ -564,11 +564,11 @@ while True:
             if mark and mark["state"] == "started" and not utils.repeat_safe(tool_name, INOPS.get(tool_name, ("",))[0]):
                 # Iter stopped while this call was running. Whether it took effect is not known here.
                 if wait_for_tool_call_statement(request_deploy_id, call_number, mark, tool_name) == "ran":
-                    mark = {"state": "finished", "tool": tool_name, "content": "Step " + get_current_time() + ": [OUTCOME NOT OBSERVED: Iter stopped while this call was running and did not see its result. The owner states that it ran.]"}
+                    mark = {"state": "finished", "tool": tool_name, "failed": True, "content": "Step " + get_current_time() + ": [OUTCOME NOT OBSERVED: Iter stopped while this call was running and did not see its result. The owner states that it ran.]"}
                 elif utils.tool_revision(INOPS.get(tool_name, ("",))[0]) != mark["revision"]:
                     # The owner stated that the call did not run. It is run again only with the code it
                     # started with: the tool's file may have been rewritten since, by an earlier call too.
-                    mark = {"state": "finished", "tool": tool_name, "content": "Step " + get_current_time() + ": [NOT RUN: Iter stopped while this call was running, the owner states that it did not run, and the tool's file has changed since the call started. Call the tool again if its effect is still wanted.]"}
+                    mark = {"state": "finished", "tool": tool_name, "failed": True, "content": "Step " + get_current_time() + ": [NOT RUN: Iter stopped while this call was running, the owner states that it did not run, and the tool's file has changed since the call started. Call the tool again if its effect is still wanted.]"}
                 if mark["state"] == "finished":
                     tool_progress[call_number] = mark
                     utils.save_tool_progress(request_deploy_id, tool_progress)
@@ -605,7 +605,7 @@ while True:
             if len(ret) > MAX_TOOL_OUTPUT_CHARS:
                 ret = ret[:MAX_TOOL_OUTPUT_CHARS] + " [TRUNCATED]"
             content = "Step " + get_current_time() + ": " + ret
-            tool_progress[call_number] = {"state": "finished", "tool": tool_name, "content": content}
+            tool_progress[call_number] = {"state": "finished", "tool": tool_name, "failed": failed, "content": content}
             utils.save_tool_progress(request_deploy_id, tool_progress)
             experience += [{"role": "tool", "tool_call_id": tool_call.id, "content": content}]
             tui.tool_call(tool_name, tool_arguments, ret, failed)
@@ -613,7 +613,12 @@ while True:
         save_experience(experience)
         utils.release_attempt()  # only now: a stop before the save reads the same answer from the chain again
         autonomous_steps = 0 if user_task else autonomous_steps + 1
-        called_nop = any(call.function.name == "nop" for call in message.tool_calls)
+        # nop ends the present task only if a nop call of this answer returned without an error. A nop whose
+        # arguments were invalid, or that failed, has told the model so in its result and ends nothing (found
+        # by Codex in a comparison with another implementation of this loop). The marks hold every call of
+        # the answer, also when the step was completed before a restart.
+        called_nop = any(mark["tool"] == "nop" and mark["state"] == "finished" and not mark["failed"]
+                         for mark in tool_progress)
         pause = called_nop or post_task_mode or autonomous_steps >= MAX_FAST_STEPS
         if called_nop:
             new_burst, autonomous_steps = True, 0
