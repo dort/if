@@ -8,7 +8,7 @@
 containers=$(docker ps -a --format '{{.Names}}') ||
     { echo "Could not ask docker which containers exist; nothing is known about the revisions." >&2; exit 1; }
 for container in rnode.bridge rnode.iter iter-telegram; do
-    if ! printf '%s\n' "$containers" | grep -qx "$container"; then
+    if ! printf '%s\n' "$containers" | grep -qxF "$container"; then
         echo "$container: no such container"
         continue
     fi
