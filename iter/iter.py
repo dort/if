@@ -633,8 +633,15 @@ while True:
         # started again must know that this step is complete: after nop the user's task has ended, and the
         # step's one automatic supersede is available again (found by Codex in review).
         save_loop_state()
-        if pause:
-            pending_event_append = slow_wait_for_input(experience, channel_errors)
+        # Messages received during a hold inside this step are already in pending_event_append, saved, and
+        # their senders have been told so. The pause must not replace them: before, it assigned the result of
+        # the wait to the whole pair, and a message acknowledged during a tool hold was overwritten and never
+        # reached the history (found by Codex with an offline probe). With input already waiting there is
+        # nothing to wait for, as when a message arrives during the wait. Otherwise what arrives during the
+        # wait is added after what is there, and the user-task flag is kept if either had it.
+        if pause and not pending_event_append[0]:
+            events, user_task_during_wait = slow_wait_for_input(experience, channel_errors)
+            pending_event_append = (pending_event_append[0] + events, pending_event_append[1] or user_task_during_wait)
             save_loop_state()
         consecutive_errors = 0
     except KeyboardInterrupt:
