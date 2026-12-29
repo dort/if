@@ -196,7 +196,7 @@ class FinalizedRecords:
     record that poll returned lies at or above it.
     """
 
-    def __init__(self, client, signers, from_height, read_through=None):
+    def __init__(self, client, signers, from_height, read_through=None, on_newest_height=None):
         self.client = client
         self.signers = set(signers)
         self.from_height = from_height
@@ -209,6 +209,10 @@ class FinalizedRecords:
         self._unsettled = set()  # hashes of blocks to ask for again: not served, or without a final deploy status
         self.unserved_blocks = 0  # how many blocks the node did not serve in the latest poll
         self.newest_height = None  # height of the node's last finalized block in the latest poll
+        # on_newest_height: called with that height at the start of every poll, before any block is asked
+        # for. A caller that must remember the highest block it has seen records it here, so that a process
+        # that ends during the walk below that block has already recorded it.
+        self.on_newest_height = on_newest_height
         # complete: whether the latest poll read every block from from_height up to the node's last finalized
         # block, with a final status and the record of every deploy of the signers. False until a poll has.
         # After a poll that was not complete, records at or above next_height can still be missing from
@@ -220,6 +224,8 @@ class FinalizedRecords:
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
         newest = self.client.last_finalized_block()
         self.newest_height = newest.blockInfo.blockNumber
+        if self.on_newest_height:
+            self.on_newest_height(self.newest_height)
         if newest.blockInfo.blockNumber + 1 < self.next_height:
             # The node's last finalized block lies below what this reader has covered, or below the height
             # its caller had read through: the node is restarting and has not caught up. Nothing is read

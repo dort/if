@@ -559,6 +559,27 @@ class NodeOutageTests(unittest.TestCase):
         self.run_passes(1)
         self.assert_only_the_later_request_was_sent()
 
+    def test_block_seen_by_a_read_that_the_process_did_not_survive_is_remembered(self):
+        """The limit I named and Codex reproduced (f1t3r failure_tests/probe_incomplete_history.py
+        --poll-exit). The process ends while the reader walks the blocks below the last finalized block it
+        has just seen. No handler runs. The restarted bridge found the older height on disk, and a read up
+        to an older block sent a superseded request."""
+        self.superseded_request_with_a_later_one()
+        self.node.show_block = Mock(side_effect=KeyboardInterrupt)      # the process ends inside the walk
+        with self.assertRaises(KeyboardInterrupt), patch.object(sys, "stderr"):
+            self.bridge.run()
+        self.bridge.lock.close()
+        self.node.show_block = self.observer.show_block
+        older = pb.BlockInfo(blockInfo=pb.LightBlockInfo(blockHash="ee" * 32, blockNumber=3, isFinalized=True,
+                                                         parentsHashList=self.observer._parents(3)))
+        self.node.last_finalized_block = Mock(return_value=older)
+        self.bridge = bridge.Bridge(self.options)
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)
+        self.node.last_finalized_block = self.observer.last_finalized_block
+        self.run_passes(1)
+        self.assert_only_the_later_request_was_sent()
+
     def test_read_up_to_an_older_block_than_one_already_seen_answers_nothing(self):
         self.older_tip_after_a_partial_read(restart=False)
 
