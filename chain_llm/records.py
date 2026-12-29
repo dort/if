@@ -108,6 +108,9 @@ def release_record(request_deploy_id, supersede_deploy_id, decision, rule):
             "decision": decision, "rule": rule}
 
 
+_RECORD_TERM_START = "new deployId(`rho:system:deployId`) in { deployId!({"
+
+
 def record_term(record):
     """Returns the Rholang source of a deploy that stores `record`."""
     fields = []
@@ -117,7 +120,7 @@ def record_term(record):
         if isinstance(value, str) and not _SAFE_VALUE.match(value):
             raise ValueError(f"field {name!r} holds a character that would need escaping in Rholang")
         fields.append('"%s": %s' % (name, value if isinstance(value, int) else '"%s"' % value))
-    return "new deployId(`rho:system:deployId`) in { deployId!({%s}) }" % ", ".join(fields)
+    return _RECORD_TERM_START + "%s}) }" % ", ".join(fields)
 
 
 def signing_parameters(client, record):
@@ -275,7 +278,11 @@ class FinalizedRecords:
         """Appends the block's finalized records to `found`. Returns False if the
         node does not yet give a final answer for a deploy in the block, in which
         case nothing is appended and the block is read again."""
-        deploys = [d for d in block.deploys if d.deployer in self.signers and not d.errored]
+        # Only a deploy whose source is that of a record (record_term) can hold one. Any other deploy of a
+        # signer, for example a contract installation or a transfer signed with the same key, stores nothing
+        # at its deploy ID and must not be waited for.
+        deploys = [d for d in block.deploys if d.deployer in self.signers and not d.errored
+                   and d.term.startswith(_RECORD_TERM_START)]
         block_records = []
         for deploy in deploys:
             status = self.client.deploy_finalization_status(deploy.sig)

@@ -137,6 +137,22 @@ class UnreadyDeployTests(unittest.TestCase):
         observer.data[key] = payload
         self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["01"])
 
+    def test_deploy_of_a_signer_that_is_not_a_record_does_not_hold_the_reader(self):
+        """Found in a regression on the test shard, 2026-12-29: a probe of mine sent a contract installation
+        signed with the key the test uses for iter. It was finalized and stored nothing at its deploy ID.
+        The reader waited for its record at every poll, its poll was never complete, and the bridge, which
+        acts only on complete polls, answered nothing from then on."""
+        observer = Observer()
+        block = observer.add(1, "01", "iter", {"kind": "other"})
+        block.deploys[0].term = "new cell in { cell!(0) }"
+        key = ("01", block.blockInfo.blockHash)
+        observer.data[key] = type(observer.data[key])()
+        observer.add(2, "02", "iter", REQUEST)
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["02"])
+        self.assertTrue(reader.complete)
+        self.assertEqual(reader.next_height, 4)
+
     def test_failed_deploy_does_not_hold_the_reader(self):
         observer = Observer()
         observer.add(1, "01", "iter", REQUEST, state=pb.DEPLOY_STATE_FAILED)
