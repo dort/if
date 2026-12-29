@@ -580,6 +580,34 @@ class NodeOutageTests(unittest.TestCase):
         self.run_passes(1)
         self.assert_only_the_later_request_was_sent()
 
+    def test_highest_block_that_could_not_be_saved_is_saved_by_the_next_read(self):
+        """Found by Codex (f1t3r failure_tests/probe_incomplete_history.py at 674907c). Saving the highest
+        block timed out once. The bridge held the height in memory, never wrote it again while the node's
+        last finalized block stayed the same, and after a restart a read up to an older block sent a
+        superseded request."""
+        self.observer.unserved.add(self.superseded_request_with_a_later_one())
+        save, failed = bridge.write_durably, []
+
+        def save_or_time_out(path, data):
+            if path.name == "highest_block_seen" and not failed:
+                failed.append(path)
+                raise TimeoutError("storage did not answer")
+            save(path, data)
+        with patch.object(bridge, "write_durably", side_effect=save_or_time_out):
+            self.run_passes(2)                               # the first save fails; storage is back for the second
+        self.assertEqual(self.provider.call_count, 1)
+        self.bridge.lock.close()
+        older = pb.BlockInfo(blockInfo=pb.LightBlockInfo(blockHash="ee" * 32, blockNumber=3, isFinalized=True,
+                                                         parentsHashList=self.observer._parents(3)))
+        self.node.last_finalized_block = Mock(return_value=older)
+        self.bridge = bridge.Bridge(self.options)
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)
+        self.node.last_finalized_block = self.observer.last_finalized_block
+        self.observer.unserved.clear()
+        self.run_passes(1)
+        self.assert_only_the_later_request_was_sent()
+
     def test_read_up_to_an_older_block_than_one_already_seen_answers_nothing(self):
         self.older_tip_after_a_partial_read(restart=False)
 

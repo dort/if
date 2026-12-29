@@ -133,12 +133,16 @@ class HighestBlockSeen:
 
     def __init__(self, path):
         self.path = path
-        self.height = int(path.read_text()) if path.exists() else 0
+        self.height = self.saved = int(path.read_text()) if path.exists() else 0
 
     def note(self, height):
-        if height > self.height:
-            self.height = height
-            write_durably(self.path, str(height).encode())
+        # The height is kept in memory first, so that a write that fails does not lose it for this process,
+        # and whatever is not yet in the file is written at every call, so that a write that failed is
+        # made again by the next poll even when the node's last finalized block has not moved.
+        self.height = max(self.height, height)
+        if self.saved < self.height:
+            write_durably(self.path, str(self.height).encode())
+            self.saved = self.height
 
 
 class Bridge:
