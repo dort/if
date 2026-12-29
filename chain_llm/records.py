@@ -219,11 +219,12 @@ class FinalizedRecords:
     def poll(self):
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
         newest = self.client.last_finalized_block()
+        self.newest_height = newest.blockInfo.blockNumber
         if newest.blockInfo.blockNumber + 1 < self.next_height:
             # The node's last finalized block lies below what this reader has covered, or below the height
             # its caller had read through: the node is restarting and has not caught up. Nothing is read
             # and nothing changes until it has.
-            self.complete = False
+            self.complete, self.unserved_blocks = False, 0
             return []
         in_range = newest.blockInfo.blockNumber >= self.from_height
         blocks, unserved, waiting = ({newest.blockInfo.blockHash: newest} if in_range else {}), set(), {}
@@ -257,7 +258,7 @@ class FinalizedRecords:
                 waiting[block_hash] = block.blockInfo.blockNumber
         self.lowest_read = min([block.blockInfo.blockNumber for block in blocks.values()] + [self.next_height])
         self._unsettled = set(waiting) | unserved
-        self.unserved_blocks, self.newest_height = len(unserved), newest.blockInfo.blockNumber
+        self.unserved_blocks = len(unserved)
         self.complete = not unserved and not waiting
         # A block that was not served hides its ancestors, and how far down they reach is not known. Then
         # next_height stays where it was: below it every block had been read before this poll.

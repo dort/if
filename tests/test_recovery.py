@@ -520,6 +520,33 @@ class NodeOutageTests(unittest.TestCase):
         self.run_passes(1)
         self.assert_only_the_later_request_was_sent()
 
+    def older_tip_after_a_partial_read(self, restart):
+        """Found by Codex (f1t3r failure_tests/probe_incomplete_history.py --older-tip). After a partial read
+        up to height 5 the node reports a last finalized block just above height 2, as a node that is
+        restarting does. That read is complete as far as it goes, and it does not contain the owner's
+        supersede at height 3. The bridge acted on it and sent the superseded request to the provider."""
+        self.observer.unserved.add(self.superseded_request_with_a_later_one())
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 1)
+        if restart:
+            self.bridge.lock.close()
+            self.bridge = bridge.Bridge(self.options)
+        older = pb.BlockInfo(blockInfo=pb.LightBlockInfo(blockHash="ee" * 32, blockNumber=3, isFinalized=True,
+                                                         parentsHashList=self.observer._parents(3)))
+        self.node.last_finalized_block = Mock(return_value=older)
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)        # the read up to the older block answers nothing
+        self.node.last_finalized_block = self.observer.last_finalized_block
+        self.observer.unserved.clear()
+        self.run_passes(1)
+        self.assert_only_the_later_request_was_sent()
+
+    def test_read_up_to_an_older_block_than_one_already_seen_answers_nothing(self):
+        self.older_tip_after_a_partial_read(restart=False)
+
+    def test_read_up_to_an_older_block_than_one_seen_before_a_restart_answers_nothing(self):
+        self.older_tip_after_a_partial_read(restart=True)
+
     def test_no_later_request_is_sent_while_an_unknown_outcome_is_not_superseded(self):
         """The owner's decision of 2026-12-25, enforced outside iter: after an unknown outcome the provider
         is not called again for iter until a supersede record names that request."""

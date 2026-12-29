@@ -175,6 +175,8 @@ class Bridge:
         self.start_height = arguments.start_height
         self.chain = self.reader_from_saved_height()
         self.incomplete_read_reported = False
+        seen_file = self.state / "highest_block_seen"
+        self.highest_block_seen = int(seen_file.read_text()) if seen_file.exists() else 0
 
     def reader_from_saved_height(self):
         height_file = self.state / "next_height"
@@ -209,7 +211,14 @@ class Bridge:
         # Read every record up to the newest block before answering anything,
         # so that a request whose response is already on chain is not answered twice.
         found = self.chain.poll()
-        if not self.chain.complete:
+        # The highest last finalized block any poll has seen, kept across restarts. A node that is restarting
+        # can report an older one. A poll up to an older block can be complete as far as it goes and still
+        # lack a supersede or response that an earlier, partial poll could not read above it, so such a poll
+        # is treated like a partial one.
+        if self.chain.newest_height > self.highest_block_seen:
+            self.highest_block_seen = self.chain.newest_height
+            write_durably(self.state / "highest_block_seen", str(self.highest_block_seen).encode())
+        if not self.chain.complete or self.chain.newest_height < self.highest_block_seen:
             # The node did not serve a block, or has no final status or no record yet for a deploy, somewhere
             # between the saved height and its last finalized block. A record that is missing could be the
             # supersede or the response that closes a request this poll did return, so nothing is answered,
@@ -219,9 +228,9 @@ class Bridge:
             # the shard late and does not hold it) keeps the bridge here; that is reported once.
             if not self.incomplete_read_reported:
                 self.incomplete_read_reported = True
-                print(f"the node has not served every record up to its last finalized block "
-                      f"({self.chain.unserved_blocks} block(s) not served); nothing is answered until it has",
-                      file=sys.stderr, flush=True)
+                print(f"the node has not served every record up to finalized block {self.highest_block_seen} "
+                      f"(its last finalized block is {self.chain.newest_height}; {self.chain.unserved_blocks} "
+                      "block(s) not served); nothing is answered until it has", file=sys.stderr, flush=True)
             self.chain = self.reader_from_saved_height()
             return
         self.incomplete_read_reported = False
