@@ -181,7 +181,10 @@ def supersede_attempt(client, reason):
         _write_pending(pending)
         raise
     release = records.wait_for_release(node, CHAIN_BRIDGE_PUBLIC_KEY, supersede.sig.hex(), pending["start_height"], LLM_TIMEOUT)
-    if release["decision"] != "honoured":
+    # The release record is found by the supersede's deploy ID. Its decision counts for the stored attempt
+    # only if it names the stored attempt's request; the bridge still holds any other.
+    request_deploy_id = records.deploy_from_bytes(base64.b64decode(pending["deploy"])).sig.hex()
+    if release["decision"] != "honoured" or release.get("request") != request_deploy_id:
         pending.pop("supersede", None)  # this proposal is settled as refused; a later one is a new record
         _write_pending(pending)
         return False

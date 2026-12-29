@@ -129,6 +129,7 @@ class StoredAttemptTests(LostSubmissionReplyTests):
     supersede record on chain. Before, the attempt was deleted as soon as a response record was read."""
     test_same_request_is_resumed_without_a_second_provider_call = None  # the inherited case does not apply here
     outcome, status, decision = "answered", 200, "honoured"
+    released_request = None  # set to make the bridge's release record name another request than the supersede does
 
     def accept(self, deploy):
         deploy_id = deploy.sig.hex()
@@ -138,7 +139,7 @@ class StoredAttemptTests(LostSubmissionReplyTests):
         self.observer.add_on_top(deploy_id, deploy.deployer.hex(), record)
         if record["kind"] == "supersede":  # the bridge decides on iter's supersede and stores a release record
             self.observer.add_on_top("bb" + deploy_id, "bridge", records.release_record(
-                record["request"], deploy_id, self.decision, "test-rule"))
+                self.released_request or record["request"], deploy_id, self.decision, "test-rule"))
         if record["kind"] == "request":
             self.provider_calls += 1
             body = fake_provider.COMPLETION if self.outcome == "answered" else b""
@@ -197,6 +198,19 @@ class StoredAttemptTests(LostSubmissionReplyTests):
         self.decision = "honoured"
         self.assertTrue(utils.supersede_attempt(self.client, "new-user-input"))   # a later proposal is a new record
         self.assertNotEqual(self.node.send_deploy.call_args.args[0].sig, refused.sig)
+
+    def test_release_that_names_another_request_keeps_the_stored_attempt(self):
+        """Found by Codex against eb5454f (f1t3r failure_tests/probe_release_target.py). The bridge's release
+        record is found by the supersede's deploy ID. Iter acted on its decision without looking at which
+        request it names, and deleted its stored attempt on "honoured" for another request, while the bridge
+        still held this one."""
+        self.outcome, self.status, self.released_request = "unknown", 0, "ee" * 32
+        with self.assertRaises(utils.UnresolvedAttempt):
+            utils.chat_completion(self.client, **self.ask)
+        self.assertFalse(utils.supersede_attempt(self.client, "blocked-user-task"))
+        with self.assertRaises(utils.UnresolvedAttempt):
+            utils.chat_completion(self.client, **self.ask)
+        self.assertEqual(self.provider_calls, 1)
 
     def test_supersede_already_in_a_block_is_not_treated_as_an_error(self):
         """Found by Codex in review. Iter stops after its supersede is finalized and before it reads the
