@@ -233,6 +233,7 @@ class UnreadyDeployTests(unittest.TestCase):
         reader = records.FinalizedRecords(observer, ["iter"], 1)
         self.assertEqual([(deploy_id, found["kind"]) for deploy_id, _, found in reader.poll()], [("01", "supersede")])
         self.assertTrue(reader.complete)
+        self.assertEqual(reader.ambiguous, [(1, "01")])
         self.assertEqual(records.read_record(observer, "01", block.blockInfo.blockHash)["kind"], "supersede")
 
     def test_failed_deploy_does_not_hold_the_reader(self):

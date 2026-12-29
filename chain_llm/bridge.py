@@ -200,6 +200,7 @@ class Bridge:
         self.highest_block = HighestBlockSeen(self.state / "highest_block_seen")
         self.chain = self.reader_from_saved_height()
         self.incomplete_read_reported = None  # what the last report of an incomplete read said it waited for
+        self.ambiguous_reported = set()       # deploys already reported for holding more than one request
 
     def reader_from_saved_height(self):
         height_file = self.state / "next_height"
@@ -254,6 +255,11 @@ class Bridge:
             self.chain = self.reader_from_saved_height()
             return
         self.incomplete_read_reported = None
+        for height, deploy_id in self.chain.ambiguous:
+            if deploy_id not in self.ambiguous_reported:
+                self.ambiguous_reported.add(deploy_id)
+                print(f"deploy {deploy_id} at height {height} stored more than one request record. A request is "
+                      "known by its deploy ID, so none of them is answered.", file=sys.stderr, flush=True)
         read_from = self.chain.lowest_read  # every record in `found` lies at or above this height
         for deploy_id, signer, record in found:
             if signer == self.public_key and record.get("kind") == "response":

@@ -721,6 +721,19 @@ class OwnerRecordCommandTests(unittest.TestCase):
         record = json.loads(deploy.term.split("deployId!(", 1)[1].removesuffix(") }"))
         self.observer.add_on_top(deploy.sig.hex(), deploy.deployer.hex(), record)
 
+    def test_request_stored_after_another_record_at_its_deploy_id_can_be_named(self):
+        """Found by Codex against 2395aae (f1t3r failure_tests/probe_incomplete_history.py --request-lookup).
+        With an unrelated record stored before a request at one deploy ID, the bridge answered the request
+        and the owner's command, which looked only at the first record, said the deploy was not a request."""
+        from tests.test_audit import as_par
+        payload = self.observer.data["01", next(h for h, b in self.observer.blocks.items() if b.deploys[0].sig == "01")]
+        request = type(payload.par[0])()
+        request.CopyFrom(payload.par[0])
+        del payload.par[:]
+        payload.par.extend([as_par({"kind": "other"}), request])
+        record, _ = owner_record.owner_record(["supersede", "01"])
+        self.assertIn("block_number", owner_record.prepare(self.node, "iter", record))
+
     def test_supersede_names_the_request_and_is_signed_once(self):
         self.node.send_deploy.side_effect = DeploySubmissionUnknown("unknown", "connection reset")
         with self.assertRaises(DeploySubmissionUnknown):

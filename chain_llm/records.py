@@ -161,25 +161,30 @@ def wait_finalized(client, deploy_id, timeout_seconds):
 
 
 def read_record(client, deploy_id, block_hash):
-    """Returns the record that the deploy stored, read at the given block, or None."""
-    stored = _stored_records(client, deploy_id, block_hash)
-    return stored[0] if stored else None
+    """Returns the record that the deploy stored, read at the given block, or None. Our writer stores one.
+    If a deploy stored several, the one request among them is returned if there is exactly one, so that
+    what this names as the deploy's request is what the bridge answers; otherwise the first record."""
+    stored, _ = _stored_records(client, deploy_id, block_hash)
+    requests = [record for record in stored or [] if record.get("kind") == "request"]
+    return requests[0] if requests else stored[0] if stored else None
 
 
 def _stored_records(client, deploy_id, block_hash):
-    """The records among everything the deploy stored at its deploy ID, in the node's order, or None if the
-    node gives no data there. A deploy can store several values; a record is any of them that is a map."""
+    """Returns (records, ambiguous). `records` are the records among everything the deploy stored at its
+    deploy ID, in the node's order, or None if the node gives no data there. A deploy can store several
+    values; a record is any of them that is a map. `ambiguous` says that request records were left out."""
     data = client.get_data_at_deploy_id(deploy_id, block_hash=block_hash)
     if data is None or not data.par:
-        return None
+        return None, False
     stored = [value for value in map(par_value, data.par) if isinstance(value, dict)]
     # A request is known by its deploy ID: its response and its supersede name that ID and nothing else.
     # Two request records at one ID cannot be told apart by anything that refers to them, so neither is a
     # request anyone can answer, and neither is returned. Our writer stores one record per deploy. Other
     # kinds of record name what they refer to and are all returned.
-    if sum(value.get("kind") == "request" for value in stored) > 1:
+    ambiguous = sum(value.get("kind") == "request" for value in stored) > 1
+    if ambiguous:
         stored = [value for value in stored if value.get("kind") != "request"]
-    return stored
+    return stored, ambiguous
 
 
 class FinalizedRecords:
@@ -235,6 +240,9 @@ class FinalizedRecords:
         # incomplete: for the latest poll, what kept it from being complete, as (height, deploy ID or block
         # hash, reason), so that a caller can say what it is waiting for.
         self.incomplete = []
+        # ambiguous: (height, deploy ID) of every deploy, since this reader was made, whose request records
+        # were left out because it stored more than one. A caller takes what it has reported out of the list.
+        self.ambiguous = []
 
     def poll(self):
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
@@ -307,7 +315,9 @@ class FinalizedRecords:
             # once, from the block its finalization status names.
             if status.latestBlockHash.hex() != block_hash:
                 continue
-            stored = _stored_records(self.client, deploy.sig, block_hash)
+            stored, ambiguous = _stored_records(self.client, deploy.sig, block_hash)
+            if ambiguous:
+                self.ambiguous.append((block.blockInfo.blockNumber, deploy.sig))
             if stored is None:
                 # The node can report a deploy finalized before it serves its data, so no data is waited
                 # for. The one case that is not waited for is a deploy whose source the node gives and which
