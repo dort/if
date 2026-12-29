@@ -204,8 +204,17 @@ class Bridge:
                 # and saved answers are recognised by their deploy ID.
                 print(f"node request failed ({type(error).__name__}); reading again from the saved height",
                       file=sys.stderr, flush=True)
+                self.remember_highest_block()
                 self.chain = self.reader_from_saved_height()
             time.sleep(POLL_SECONDS)
+
+    def remember_highest_block(self):
+        # Called after every poll, also one that raised part-way: the reader records the node's last
+        # finalized height before it asks for any block.
+        newest = self.chain.newest_height
+        if newest is not None and newest > self.highest_block_seen:
+            self.highest_block_seen = newest
+            write_durably(self.state / "highest_block_seen", str(newest).encode())
 
     def serve_new_records(self):
         # Read every record up to the newest block before answering anything,
@@ -215,9 +224,7 @@ class Bridge:
         # can report an older one. A poll up to an older block can be complete as far as it goes and still
         # lack a supersede or response that an earlier, partial poll could not read above it, so such a poll
         # is treated like a partial one.
-        if self.chain.newest_height > self.highest_block_seen:
-            self.highest_block_seen = self.chain.newest_height
-            write_durably(self.state / "highest_block_seen", str(self.highest_block_seen).encode())
+        self.remember_highest_block()
         if not self.chain.complete or self.chain.newest_height < self.highest_block_seen:
             # The node did not serve a block, or has no final status or no record yet for a deploy, somewhere
             # between the saved height and its last finalized block. A record that is missing could be the

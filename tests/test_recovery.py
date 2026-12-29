@@ -541,6 +541,24 @@ class NodeOutageTests(unittest.TestCase):
         self.run_passes(1)
         self.assert_only_the_later_request_was_sent()
 
+    def test_block_seen_by_a_read_that_failed_part_way_is_remembered(self):
+        """Found by Codex (f1t3r failure_tests/probe_incomplete_history.py at e5b6a75). A read saw the node's
+        last finalized block and then failed on a later request to the node. The bridge made its reader
+        again and forgot that block, and a read up to an older block sent a superseded request."""
+        self.superseded_request_with_a_later_one()
+        self.node.show_block = Mock(side_effect=grpc.RpcError())
+        self.run_passes(1)
+        self.assertEqual(self.provider.call_count, 1)
+        self.node.show_block = self.observer.show_block
+        older = pb.BlockInfo(blockInfo=pb.LightBlockInfo(blockHash="ee" * 32, blockNumber=3, isFinalized=True,
+                                                         parentsHashList=self.observer._parents(3)))
+        self.node.last_finalized_block = Mock(return_value=older)
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)
+        self.node.last_finalized_block = self.observer.last_finalized_block
+        self.run_passes(1)
+        self.assert_only_the_later_request_was_sent()
+
     def test_read_up_to_an_older_block_than_one_already_seen_answers_nothing(self):
         self.older_tip_after_a_partial_read(restart=False)
 
