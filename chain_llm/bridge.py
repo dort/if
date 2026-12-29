@@ -174,6 +174,7 @@ class Bridge:
 
         self.start_height = arguments.start_height
         self.chain = self.reader_from_saved_height()
+        self.incomplete_read_reported = False
 
     def reader_from_saved_height(self):
         height_file = self.state / "next_height"
@@ -208,6 +209,22 @@ class Bridge:
         # Read every record up to the newest block before answering anything,
         # so that a request whose response is already on chain is not answered twice.
         found = self.chain.poll()
+        if not self.chain.complete:
+            # The node did not serve a block, or has no final status or no record yet for a deploy, somewhere
+            # between the saved height and its last finalized block. A record that is missing could be the
+            # supersede or the response that closes a request this poll did return, so nothing is answered,
+            # released or saved in this pass. The reader is made again from the saved height: the next poll
+            # that is complete returns the records of that whole stretch together, and requests and saved
+            # answers are recognised by their deploy ID. A node that never serves the block (one that joined
+            # the shard late and does not hold it) keeps the bridge here; that is reported once.
+            if not self.incomplete_read_reported:
+                self.incomplete_read_reported = True
+                print(f"the node has not served every record up to its last finalized block "
+                      f"({self.chain.unserved_blocks} block(s) not served); nothing is answered until it has",
+                      file=sys.stderr, flush=True)
+            self.chain = self.reader_from_saved_height()
+            return
+        self.incomplete_read_reported = False
         read_from = self.chain.lowest_read  # every record in `found` lies at or above this height
         for deploy_id, signer, record in found:
             if signer == self.public_key and record.get("kind") == "response":

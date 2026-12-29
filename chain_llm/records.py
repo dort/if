@@ -209,6 +209,12 @@ class FinalizedRecords:
         self._unsettled = set()  # hashes of blocks to ask for again: not served, or without a final deploy status
         self.unserved_blocks = 0  # how many blocks the node did not serve in the latest poll
         self.newest_height = None  # height of the node's last finalized block in the latest poll
+        # complete: whether the latest poll read every block from from_height up to the node's last finalized
+        # block, with a final status and the record of every deploy of the signers. False until a poll has.
+        # After a poll that was not complete, records at or above next_height can still be missing from
+        # what was returned: a caller for which a later record changes what an earlier one means (the
+        # bridge: a supersede closes a request) must not act on the records of such a poll.
+        self.complete = False
 
     def poll(self):
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
@@ -217,6 +223,7 @@ class FinalizedRecords:
             # The node's last finalized block lies below what this reader has covered, or below the height
             # its caller had read through: the node is restarting and has not caught up. Nothing is read
             # and nothing changes until it has.
+            self.complete = False
             return []
         in_range = newest.blockInfo.blockNumber >= self.from_height
         blocks, unserved, waiting = ({newest.blockInfo.blockHash: newest} if in_range else {}), set(), {}
@@ -251,6 +258,7 @@ class FinalizedRecords:
         self.lowest_read = min([block.blockInfo.blockNumber for block in blocks.values()] + [self.next_height])
         self._unsettled = set(waiting) | unserved
         self.unserved_blocks, self.newest_height = len(unserved), newest.blockInfo.blockNumber
+        self.complete = not unserved and not waiting
         # A block that was not served hides its ancestors, and how far down they reach is not known. Then
         # next_height stays where it was: below it every block had been read before this poll.
         self.next_height = min(list(waiting.values()) + [self.next_height if unserved else newest.blockInfo.blockNumber + 1])

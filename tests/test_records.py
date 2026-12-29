@@ -30,6 +30,22 @@ class IncompleteReadTests(unittest.TestCase):
         self.assertEqual(reader.next_height, 5)
         self.assertEqual(reader.lowest_read, 1)
 
+    def test_reader_says_whether_a_poll_read_everything_up_to_the_newest_block(self):
+        """A caller that must see every record before it acts (the bridge: a supersede closes a request)
+        needs to know that a poll left a block, a deploy status or a record unread."""
+        observer = Observer()
+        observer.add(1, "01", "iter", REQUEST)
+        sibling = observer.add(2, "02", "iter", REQUEST).blockInfo.blockHash
+        observer.add(2, "03", "nobody", {"kind": "other"})
+        observer.add(3, "04", "iter", REQUEST)
+        observer.unserved.add(sibling)
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["01", "04"])
+        self.assertFalse(reader.complete)
+        observer.unserved.clear()
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["02"])
+        self.assertTrue(reader.complete)
+
     def test_saved_height_does_not_pass_blocks_below_one_the_node_does_not_serve(self):
         """Found by Codex in review. A block the node does not serve hides its ancestors: how far down unread
         blocks reach is not known. The reader set next_height just below the unserved block's child, and a

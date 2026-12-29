@@ -16,7 +16,7 @@ from f1r3fly.client import DeployAdmissionRefused, DeploySubmissionUnknown
 from f1r3fly.crypto import PrivateKey
 
 from chain_llm import bridge, fake_provider, owner_record, records
-from tests.test_audit import Observer
+from tests.test_audit import Observer, pb
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "iter"))
 import utils  # noqa: E402  (iter/utils.py)
@@ -474,6 +474,51 @@ class NodeOutageTests(unittest.TestCase):
         self.run_passes(1)
         self.assertEqual(self.provider.call_count, 0)
         self.assertEqual(len(self.responses()), 0)
+
+    def superseded_request_with_a_later_one(self):
+        """Request 0a at height 2; at height 3 two sibling blocks, one carrying the owner's supersede of 0a;
+        request 0d of another step at height 4. Returns the hash of the supersede's block."""
+        self.run_passes(1)                                                      # answers request 01 from setUp
+        self.assertEqual(self.provider.call_count, 1)
+        self.observer.add(2, "0a", "iter", records.request_record("superseded-step", 1, b"{}"))
+        block = self.observer.add(3, "0c", "owner", records.supersede_record("0a", "owner-release"))
+        self.observer.add(3, "0b", "nobody", {"kind": "other"})
+        self.observer.add(4, "0d", "iter", records.request_record("later-step", 1, b"{}"))
+        return block.blockInfo.blockHash
+
+    def assert_only_the_later_request_was_sent(self):
+        self.assertEqual(self.provider.call_count, 2)
+        self.assertEqual(sorted(record["request"] for record in self.responses()), ["01", "0d"])
+
+    def test_supersede_in_a_block_the_node_does_not_serve_yet_is_read_before_any_request_is_answered(self):
+        """Found by Codex (f1t3r failure_tests/probe_incomplete_history.py). The reader returned the records
+        of the blocks it could read, the bridge acted on them, and a request whose supersede was finalized
+        in a sibling block the node did not serve yet was sent to the provider."""
+        self.observer.unserved.add(self.superseded_request_with_a_later_one())
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)                           # nothing is answered on a partial read
+        self.observer.unserved.clear()
+        self.run_passes(1)
+        self.assert_only_the_later_request_was_sent()
+
+    def test_supersede_without_a_final_status_yet_is_read_before_any_request_is_answered(self):
+        self.superseded_request_with_a_later_one()
+        final = self.observer.states["0c"]
+        self.observer.states["0c"] = pb.DeployFinalizationStatusInfo(state=pb.DEPLOY_STATE_PENDING)
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)
+        self.observer.states["0c"] = final
+        self.run_passes(1)
+        self.assert_only_the_later_request_was_sent()
+
+    def test_supersede_whose_record_is_not_readable_yet_is_read_before_any_request_is_answered(self):
+        block = self.superseded_request_with_a_later_one()
+        data, self.observer.data["0c", block] = self.observer.data["0c", block], type(self.observer.data["0c", block])()
+        self.run_passes(2)
+        self.assertEqual(self.provider.call_count, 1)
+        self.observer.data["0c", block] = data
+        self.run_passes(1)
+        self.assert_only_the_later_request_was_sent()
 
     def test_no_later_request_is_sent_while_an_unknown_outcome_is_not_superseded(self):
         """The owner's decision of 2026-12-25, enforced outside iter: after an unknown outcome the provider
