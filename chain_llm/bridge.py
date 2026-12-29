@@ -325,6 +325,16 @@ class Bridge:
             decisions[supersede_deploy_id] = {"request": request_deploy_id, "decision": decision, "rule": rule, "time": now}
             write_durably(self.allowance_file, json.dumps(self.allowance).encode())
         decided = decisions[supersede_deploy_id]
+        if decided["request"] != request_deploy_id:
+            # The decision and its release record are kept by the supersede's deploy ID and belong to the
+            # request named when it was made. A deploy that stored a second supersede record naming another
+            # request gets no decision for it: the hold on that request, if there is one, stays.
+            if (supersede_deploy_id, request_deploy_id) not in self.ambiguous_reported:
+                self.ambiguous_reported.add((supersede_deploy_id, request_deploy_id))
+                print(f"deploy {supersede_deploy_id} holds a second supersede record, naming request "
+                      f"{request_deploy_id}. One decision is made for each supersede deploy; this record is "
+                      "not honoured.", file=sys.stderr, flush=True)
+            return False
         if decided.get("published"):  # the supersede record is being read again, for example after a restart
             return decided["decision"] == "honoured"
         saved = self.state / "releases" / supersede_deploy_id

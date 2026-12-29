@@ -433,6 +433,23 @@ class NodeOutageTests(unittest.TestCase):
         decisions = json.loads((self.options.state_dir / "allowance.json").read_text())["decisions"]
         self.assertEqual([d["decision"] for d in decisions.values()], ["honoured"])
 
+    def test_decision_on_one_request_does_not_release_another_named_by_the_same_supersede_deploy(self):
+        """Found by Codex against 5768ddb (f1t3r failure_tests/probe_incomplete_history.py --release-pair).
+        A deploy of iter's stored two supersede records. The decision is kept by the supersede's deploy ID.
+        The one made for the first record, about a request that was not held, was used again for the second
+        and ended the hold on a request whose outcome is unknown, without counting against the bounds."""
+        from tests.test_audit import as_par
+        self.provider.side_effect = OSError("connection closed")
+        self.run_passes(1)                                                      # request 01: outcome unknown
+        self.provider.side_effect = None
+        self.assertEqual(self.bridge.unresolved, {"01"})
+        block = self.observer.add(2, "0a", "iter", records.supersede_record("ff", "blocked-user-task"))
+        self.observer.data["0a", block.blockInfo.blockHash].par.append(
+            as_par(records.supersede_record("01", "blocked-user-task")))
+        self.run_passes(1)
+        self.assertEqual(self.releases(), [("ff", "honoured", "not-held")])
+        self.assertEqual(self.bridge.unresolved, {"01"})
+
     def test_five_automatic_releases_in_24_hours(self):
         clock = self.enterContext(patch.object(bridge.time, "time", return_value=1_000_000.0))
         self.run_passes(1)                                                      # request 01 is answered
