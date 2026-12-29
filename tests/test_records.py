@@ -218,6 +218,23 @@ class UnreadyDeployTests(unittest.TestCase):
         reader = records.FinalizedRecords(observer, ["owner"], 1)
         self.assertEqual([(deploy_id, found["kind"]) for deploy_id, _, found in reader.poll()], [("01", "supersede")])
 
+    def test_two_requests_stored_at_one_deploy_id_are_not_delivered(self):
+        """Found by Codex against 60264a0 (f1t3r failure_tests/probe_incomplete_history.py --request-pair).
+        A request is known by its deploy ID. With two different request records at one ID the bridge kept
+        whichever the node listed last and the lookup of a single record returned the first, so which
+        request was sent to the provider depended on the node's order. Neither is delivered. A supersede
+        stored beside them is, because it names the request it closes."""
+        from tests.test_audit import as_par
+        observer = Observer()
+        block = observer.add(1, "01", "iter", records.request_record("left", 1, b"{}"))
+        payload = observer.data["01", block.blockInfo.blockHash]
+        payload.par.extend([as_par(records.request_record("right", 1, b"{}")),
+                            as_par(records.supersede_record("00", "blocked-user-task"))])
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        self.assertEqual([(deploy_id, found["kind"]) for deploy_id, _, found in reader.poll()], [("01", "supersede")])
+        self.assertTrue(reader.complete)
+        self.assertEqual(records.read_record(observer, "01", block.blockInfo.blockHash)["kind"], "supersede")
+
     def test_failed_deploy_does_not_hold_the_reader(self):
         observer = Observer()
         observer.add(1, "01", "iter", REQUEST, state=pb.DEPLOY_STATE_FAILED)

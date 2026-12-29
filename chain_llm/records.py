@@ -172,7 +172,14 @@ def _stored_records(client, deploy_id, block_hash):
     data = client.get_data_at_deploy_id(deploy_id, block_hash=block_hash)
     if data is None or not data.par:
         return None
-    return [value for value in map(par_value, data.par) if isinstance(value, dict)]
+    stored = [value for value in map(par_value, data.par) if isinstance(value, dict)]
+    # A request is known by its deploy ID: its response and its supersede name that ID and nothing else.
+    # Two request records at one ID cannot be told apart by anything that refers to them, so neither is a
+    # request anyone can answer, and neither is returned. Our writer stores one record per deploy. Other
+    # kinds of record name what they refer to and are all returned.
+    if sum(value.get("kind") == "request" for value in stored) > 1:
+        stored = [value for value in stored if value.get("kind") != "request"]
+    return stored
 
 
 class FinalizedRecords:
