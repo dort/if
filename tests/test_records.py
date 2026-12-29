@@ -153,6 +153,54 @@ class UnreadyDeployTests(unittest.TestCase):
         self.assertTrue(reader.complete)
         self.assertEqual(reader.next_height, 4)
 
+    def non_record_deploy(self, term, data):
+        observer = Observer()
+        block = observer.add(1, "01", "iter", {"kind": "other"})
+        block.deploys[0].term = term
+        observer.data["01", block.blockInfo.blockHash] = data
+        observer.add(2, "02", "iter", REQUEST)
+        reader = records.FinalizedRecords(observer, ["iter"], 1)
+        return observer, block, reader
+
+    def test_deploy_that_stored_something_other_than_a_record_does_not_hold_the_reader(self):
+        """The same regression: the probe's calls, signed with the test's iter key, stored a list at their
+        deploy ID. A value that is there and is not a record will never become one."""
+        from tests.test_audit import Par, RhoDataPayload
+        value = Par()
+        value.exprs.add().g_string = "not a record"
+        _, _, reader = self.non_record_deploy('new reply(`rho:system:deployId`) in { reply!("not a record") }',
+                                              RhoDataPayload(par=[value]))
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["02"])
+        self.assertTrue(reader.complete)
+
+    def test_record_whose_source_is_written_differently_is_still_read(self):
+        """Found by Codex against 1068c97 (f1t3r failure_tests/probe_incomplete_history.py at 2279b3c): the
+        reader took a deploy for a record only if its source began exactly as record_term writes it. An
+        owner's supersede with a leading space was passed over, the poll was complete without it, and the
+        bridge sent the superseded request."""
+        observer = Observer()
+        block = observer.add(1, "01", "owner", records.supersede_record("00", "owner-release"))
+        block.deploys[0].term = " " + block.deploys[0].term
+        reader = records.FinalizedRecords(observer, ["owner"], 1)
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["01"])
+
+    def test_record_whose_source_the_node_does_not_give_is_waited_for(self):
+        """Also Codex's: with the source left out of the block's deploy entry the record was passed over.
+        Without the source the reader cannot rule a record out, so it reads the data, and waits while there
+        is none."""
+        observer = Observer()
+        block = observer.add(1, "01", "owner", records.supersede_record("00", "owner-release"))
+        block.deploys[0].term = ""
+        key = ("01", block.blockInfo.blockHash)
+        payload, observer.data[key] = observer.data[key], type(observer.data[key])()
+        reader = records.FinalizedRecords(observer, ["owner"], 1)
+        self.assertEqual(reader.poll(), [])
+        self.assertFalse(reader.complete)
+        self.assertEqual(reader.incomplete, [(1, "01", "no data at the deploy ID yet")])
+        observer.data[key] = payload
+        self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["01"])
+        self.assertTrue(reader.complete)
+
     def test_failed_deploy_does_not_hold_the_reader(self):
         observer = Observer()
         observer.add(1, "01", "iter", REQUEST, state=pb.DEPLOY_STATE_FAILED)

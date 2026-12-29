@@ -245,9 +245,11 @@ class Bridge:
             # the shard late and does not hold it) keeps the bridge here; that is reported once.
             if not self.incomplete_read_reported:
                 self.incomplete_read_reported = True
+                waiting = "; ".join(f"{reason}: {'' if height is None else f'height {height}, '}{(name or '')[:16]}"
+                                    for height, name, reason in self.chain.incomplete[:5]) or "an older block than seen before"
                 print(f"the node has not served every record up to finalized block {self.highest_block.height} "
-                      f"(its last finalized block is {self.chain.newest_height}; {self.chain.unserved_blocks} "
-                      "block(s) not served); nothing is answered until it has", file=sys.stderr, flush=True)
+                      f"(its last finalized block is {self.chain.newest_height}); nothing is answered until it "
+                      f"has. Waiting for: {waiting}", file=sys.stderr, flush=True)
             self.chain = self.reader_from_saved_height()
             return
         self.incomplete_read_reported = False

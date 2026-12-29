@@ -108,9 +108,6 @@ def release_record(request_deploy_id, supersede_deploy_id, decision, rule):
             "decision": decision, "rule": rule}
 
 
-_RECORD_TERM_START = "new deployId(`rho:system:deployId`) in { deployId!({"
-
-
 def record_term(record):
     """Returns the Rholang source of a deploy that stores `record`."""
     fields = []
@@ -120,7 +117,7 @@ def record_term(record):
         if isinstance(value, str) and not _SAFE_VALUE.match(value):
             raise ValueError(f"field {name!r} holds a character that would need escaping in Rholang")
         fields.append('"%s": %s' % (name, value if isinstance(value, int) else '"%s"' % value))
-    return _RECORD_TERM_START + "%s}) }" % ", ".join(fields)
+    return "new deployId(`rho:system:deployId`) in { deployId!({%s}) }" % ", ".join(fields)
 
 
 def signing_parameters(client, record):
@@ -165,11 +162,17 @@ def wait_finalized(client, deploy_id, timeout_seconds):
 
 def read_record(client, deploy_id, block_hash):
     """Returns the record that the deploy stored, read at the given block, or None."""
-    data = client.get_data_at_deploy_id(deploy_id, block_hash=block_hash)
-    if data is None or not data.par:
-        return None
-    value = par_value(data.par[0])
+    value = _stored_value(client, deploy_id, block_hash)
     return value if isinstance(value, dict) else None
+
+
+_NOTHING_STORED = object()
+
+
+def _stored_value(client, deploy_id, block_hash):
+    """What the deploy stored at its deploy ID, or _NOTHING_STORED if the node gives no data there."""
+    data = client.get_data_at_deploy_id(deploy_id, block_hash=block_hash)
+    return par_value(data.par[0]) if data is not None and data.par else _NOTHING_STORED
 
 
 class FinalizedRecords:
@@ -222,6 +225,9 @@ class FinalizedRecords:
         # what was returned: a caller for which a later record changes what an earlier one means (the
         # bridge: a supersede closes a request) must not act on the records of such a poll.
         self.complete = False
+        # incomplete: for the latest poll, what kept it from being complete, as (height, deploy ID or block
+        # hash, reason), so that a caller can say what it is waiting for.
+        self.incomplete = []
 
     def poll(self):
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
@@ -234,6 +240,7 @@ class FinalizedRecords:
             # its caller had read through: the node is restarting and has not caught up. Nothing is read
             # and nothing changes until it has.
             self.complete, self.unserved_blocks = False, 0
+            self.incomplete = [(self.newest_height, None, f"the node's last finalized block is below {self.next_height - 1}")]
             return []
         in_range = newest.blockInfo.blockNumber >= self.from_height
         blocks, unserved, waiting = ({newest.blockInfo.blockHash: newest} if in_range else {}), set(), {}
@@ -257,7 +264,7 @@ class FinalizedRecords:
                 # A parent lies below its child. The parents of a block at from_height are below the range
                 # and are not asked for: a node that has deleted old blocks could not serve them.
                 to_visit += block.blockInfo.parentsHashList
-        found = []
+        found, self.incomplete = [], []
         for block_hash, block in sorted(blocks.items(), key=lambda item: item[1].blockInfo.blockNumber):
             if block_hash in self._settled_blocks:
                 continue  # the last finalized block itself, read by an earlier poll
@@ -268,6 +275,7 @@ class FinalizedRecords:
         self.lowest_read = min([block.blockInfo.blockNumber for block in blocks.values()] + [self.next_height])
         self._unsettled = set(waiting) | unserved
         self.unserved_blocks = len(unserved)
+        self.incomplete += [(None, block_hash, "block not served") for block_hash in sorted(unserved)]
         self.complete = not unserved and not waiting
         # A block that was not served hides its ancestors, and how far down they reach is not known. Then
         # next_height stays where it was: below it every block had been read before this poll.
@@ -278,28 +286,34 @@ class FinalizedRecords:
         """Appends the block's finalized records to `found`. Returns False if the
         node does not yet give a final answer for a deploy in the block, in which
         case nothing is appended and the block is read again."""
-        # Only a deploy whose source is that of a record (record_term) can hold one. Any other deploy of a
-        # signer, for example a contract installation or a transfer signed with the same key, stores nothing
-        # at its deploy ID and must not be waited for.
-        deploys = [d for d in block.deploys if d.deployer in self.signers and not d.errored
-                   and d.term.startswith(_RECORD_TERM_START)]
+        deploys = [d for d in block.deploys if d.deployer in self.signers and not d.errored]
         block_records = []
         for deploy in deploys:
             status = self.client.deploy_finalization_status(deploy.sig)
             if status.state in _NO_RECORD_STATES:
                 continue
             if status.state != DEPLOY_STATE_FINALIZED:
-                return False  # pending, or a state the node reports before it knows
+                # pending, or a state the node reports before it knows
+                self.incomplete.append((block.blockInfo.blockNumber, deploy.sig, "no final status yet"))
+                return False
             # A deploy can appear in more than one block. Its record is delivered
             # once, from the block its finalization status names.
             if status.latestBlockHash.hex() != block_hash:
                 continue
-            record = read_record(self.client, deploy.sig, block_hash)
-            if record is None:
-                # A finalized deploy of a signer always stored a record. The node
-                # can report the deploy finalized before it serves the data.
+            value = _stored_value(self.client, deploy.sig, block_hash)
+            if value is _NOTHING_STORED:
+                # The node can report a deploy finalized before it serves its data, so no data is waited
+                # for. The one case that is not waited for is a deploy whose source the node gives and which
+                # never names `rho:system:deployId`: it has no way to store anything at its deploy ID (a
+                # contract installation or a transfer signed with the same key). A deploy whose source is
+                # missing could be a record and is waited for.
+                if deploy.term and "rho:system:deployId" not in deploy.term:
+                    continue
+                self.incomplete.append((block.blockInfo.blockNumber, deploy.sig, "no data at the deploy ID yet"))
                 return False
-            block_records.append((deploy.sig, deploy.deployer, record))
+            if not isinstance(value, dict):
+                continue  # something is stored there and it is not a record; it will not become one
+            block_records.append((deploy.sig, deploy.deployer, value))
         found.extend(block_records)
         return True
 
