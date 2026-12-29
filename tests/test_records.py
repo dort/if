@@ -201,6 +201,23 @@ class UnreadyDeployTests(unittest.TestCase):
         self.assertEqual([deploy_id for deploy_id, _, _ in reader.poll()], ["01"])
         self.assertTrue(reader.complete)
 
+    def test_record_stored_after_another_value_at_the_same_deploy_id_is_read(self):
+        """Found by Codex against a2eab42 (f1t3r failure_tests/probe_incomplete_history.py at b460158): with a
+        list stored before the owner's supersede at one deploy ID, the reader looked at the first value only,
+        took the deploy for one that holds no record, and the bridge sent the superseded request."""
+        from tests.test_audit import Par
+        observer = Observer()
+        block = observer.add(1, "01", "owner", records.supersede_record("00", "owner-release"))
+        other = Par()
+        other.exprs.add().g_string = "not a record"
+        payload = observer.data["01", block.blockInfo.blockHash]
+        record = Par()
+        record.CopyFrom(payload.par[0])
+        del payload.par[:]
+        payload.par.extend([other, record])
+        reader = records.FinalizedRecords(observer, ["owner"], 1)
+        self.assertEqual([(deploy_id, found["kind"]) for deploy_id, _, found in reader.poll()], [("01", "supersede")])
+
     def test_failed_deploy_does_not_hold_the_reader(self):
         observer = Observer()
         observer.add(1, "01", "iter", REQUEST, state=pb.DEPLOY_STATE_FAILED)

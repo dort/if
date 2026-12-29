@@ -162,17 +162,17 @@ def wait_finalized(client, deploy_id, timeout_seconds):
 
 def read_record(client, deploy_id, block_hash):
     """Returns the record that the deploy stored, read at the given block, or None."""
-    value = _stored_value(client, deploy_id, block_hash)
-    return value if isinstance(value, dict) else None
+    stored = _stored_records(client, deploy_id, block_hash)
+    return stored[0] if stored else None
 
 
-_NOTHING_STORED = object()
-
-
-def _stored_value(client, deploy_id, block_hash):
-    """What the deploy stored at its deploy ID, or _NOTHING_STORED if the node gives no data there."""
+def _stored_records(client, deploy_id, block_hash):
+    """The records among everything the deploy stored at its deploy ID, in the node's order, or None if the
+    node gives no data there. A deploy can store several values; a record is any of them that is a map."""
     data = client.get_data_at_deploy_id(deploy_id, block_hash=block_hash)
-    return par_value(data.par[0]) if data is not None and data.par else _NOTHING_STORED
+    if data is None or not data.par:
+        return None
+    return [value for value in map(par_value, data.par) if isinstance(value, dict)]
 
 
 class FinalizedRecords:
@@ -300,8 +300,8 @@ class FinalizedRecords:
             # once, from the block its finalization status names.
             if status.latestBlockHash.hex() != block_hash:
                 continue
-            value = _stored_value(self.client, deploy.sig, block_hash)
-            if value is _NOTHING_STORED:
+            stored = _stored_records(self.client, deploy.sig, block_hash)
+            if stored is None:
                 # The node can report a deploy finalized before it serves its data, so no data is waited
                 # for. The one case that is not waited for is a deploy whose source the node gives and which
                 # never names `rho:system:deployId`: it has no way to store anything at its deploy ID (a
@@ -311,9 +311,10 @@ class FinalizedRecords:
                     continue
                 self.incomplete.append((block.blockInfo.blockNumber, deploy.sig, "no data at the deploy ID yet"))
                 return False
-            if not isinstance(value, dict):
-                continue  # something is stored there and it is not a record; it will not become one
-            block_records.append((deploy.sig, deploy.deployer, value))
+            # Values that are not records are passed over: they are there and will not become records.
+            # Every record is delivered, so that one stored beside another value, or beside another
+            # record, is not hidden.
+            block_records += [(deploy.sig, deploy.deployer, record) for record in stored]
         found.extend(block_records)
         return True
 

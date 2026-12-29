@@ -199,7 +199,7 @@ class Bridge:
         self.start_height = arguments.start_height
         self.highest_block = HighestBlockSeen(self.state / "highest_block_seen")
         self.chain = self.reader_from_saved_height()
-        self.incomplete_read_reported = False
+        self.incomplete_read_reported = None  # what the last report of an incomplete read said it waited for
 
     def reader_from_saved_height(self):
         height_file = self.state / "next_height"
@@ -243,16 +243,17 @@ class Bridge:
             # that is complete returns the records of that whole stretch together, and requests and saved
             # answers are recognised by their deploy ID. A node that never serves the block (one that joined
             # the shard late and does not hold it) keeps the bridge here; that is reported once.
-            if not self.incomplete_read_reported:
-                self.incomplete_read_reported = True
-                waiting = "; ".join(f"{reason}: {'' if height is None else f'height {height}, '}{(name or '')[:16]}"
-                                    for height, name, reason in self.chain.incomplete[:5]) or "an older block than seen before"
+            waiting = "; ".join(f"{reason}: {'' if height is None else f'height {height}, '}{(name or '')[:16]}"
+                                for height, name, reason in self.chain.incomplete[:5]) or "an older block than seen before"
+            if waiting != self.incomplete_read_reported:
+                # Said once for each thing waited for, and again when what is waited for changes.
+                self.incomplete_read_reported = waiting
                 print(f"the node has not served every record up to finalized block {self.highest_block.height} "
                       f"(its last finalized block is {self.chain.newest_height}); nothing is answered until it "
                       f"has. Waiting for: {waiting}", file=sys.stderr, flush=True)
             self.chain = self.reader_from_saved_height()
             return
-        self.incomplete_read_reported = False
+        self.incomplete_read_reported = None
         read_from = self.chain.lowest_read  # every record in `found` lies at or above this height
         for deploy_id, signer, record in found:
             if signer == self.public_key and record.get("kind") == "response":
