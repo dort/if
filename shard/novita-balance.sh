@@ -1,0 +1,38 @@
+#!/bin/sh
+# Shows the balance of the Novita account whose key the bridge holds.
+#
+# The request is made inside the bridge container, which is the only place the
+# key exists, and only the balance is printed. Novita reports amounts in units
+# of 1/10000 of a US dollar; they are shown here in dollars.
+#
+# Novita has no spending limit per key. The account's prepaid balance is the
+# limit: when it is used up Novita refuses requests (HTTP 403, "Insufficient
+# balance" in its documentation) and iter's calls fail until more is added.
+
+set -e
+
+url=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' rnode.bridge | sed -n 's/^--provider-url=//p')
+case "$url" in
+    https://api.novita.ai/*) ;;
+    *) echo "The running bridge calls ${url:-(could not be read)}, not Novita. Nothing was sent." >&2; exit 1 ;;
+esac
+
+docker exec -i rnode.bridge python - <<'PYTHON'
+import json, sys, urllib.error, urllib.request
+from pathlib import Path
+
+try:
+    key = Path("/run/provider-key/key").read_text().strip()
+except OSError:
+    sys.exit("The bridge holds no key yet. Run shard/enter-novita-key.sh first.")
+request = urllib.request.Request("https://api.novita.ai/openapi/v1/billing/balance/detail",
+                                 headers={"Authorization": "Bearer " + key})
+try:
+    with urllib.request.urlopen(request, timeout=30) as reply:
+        balance = json.load(reply)
+except urllib.error.HTTPError as error:
+    sys.exit(f"Novita answered HTTP {error.code}: {error.read()[:300].decode('utf-8', 'replace')}")
+for name in ("availableBalance", "cashBalance", "pendingCharges", "creditLimit", "outstandingInvoices"):
+    if name in balance:
+        print(f"{name}: ${int(balance[name]) / 10000:.4f}")
+PYTHON
