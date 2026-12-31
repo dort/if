@@ -35,7 +35,8 @@ try:
     with urllib.request.urlopen(request, timeout=30) as reply:
         answer = json.load(reply)
 except urllib.error.HTTPError as error:
-    sys.exit(f"The provider answered HTTP {error.code}: {error.read()[:400].decode(\"utf-8\", \"replace\")}")
+    text = error.read()[:400].decode("utf-8", "replace")
+    sys.exit(f"The provider answered HTTP {error.code}: {text}")
 models = answer.get("data", answer) if isinstance(answer, dict) else answer
 if not isinstance(models, list):
     sys.exit("Unexpected answer: " + json.dumps(answer)[:600])
