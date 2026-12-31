@@ -20,8 +20,10 @@
 # call of the one tool, "nop", which does nothing. It is sent once and never
 # repeated. Printed are the HTTP status, how the answer ended, whether it holds
 # a usable call of "nop", where the model put its reasoning, and the token
-# counts. For an error, the status and the first part of the provider's
-# message are printed, since that message is what names a rejected field.
+# counts. For an error, the status and a few named fields of the provider's
+# error (type, code, param, message), each cut short, are printed, since they
+# name a rejected field. One small request cannot show how the model handles
+# iter's long history; it shows only that the request form is accepted.
 
 set -e
 cd "$(dirname "$0")"
@@ -72,15 +74,18 @@ try:
     with urllib.request.urlopen(request, timeout=600) as reply:
         status, answer = reply.status, json.load(reply)
 except urllib.error.HTTPError as error:
+    print(f"HTTP {error.code}. Not usable as sent.")
     try:
         problem = json.load(error)
         problem = problem.get("error", problem) if isinstance(problem, dict) else {}
-        message = problem.get("message") if isinstance(problem, dict) else None
     except ValueError:
-        message = None
-    print(f"HTTP {error.code}. Not usable as sent.")
-    if isinstance(message, str):
-        print("The provider says:", message[:300])
+        problem = {}
+    # A few named fields, each cut short: enough to see which request field was refused.
+    for name in ("type", "code", "param", "message"):
+        value = problem.get(name) if isinstance(problem, dict) else None
+        if isinstance(value, (str, int)):
+            print(f"  {name}:", "".join(c for c in str(value)[:200] if c.isprintable()))
+    print("RESULT: iter could NOT use this answer.")
     sys.exit(1)
 except OSError as error:
     sys.exit(f"No answer: {type(error).__name__}")
@@ -88,29 +93,34 @@ except OSError as error:
 print(f"HTTP {status}")
 choices = answer.get("choices") if isinstance(answer, dict) else None
 if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-    sys.exit("The answer has no choices in the expected form. Not usable.")
+    print("The answer has no choices in the expected form.")
+    print("RESULT: iter could NOT use this answer.")
+    sys.exit(1)
 choice = choices[0]
 message = choice.get("message") or {}
-print("ended with:", choice.get("finish_reason"))
+finish = choice.get("finish_reason")
+print("ended with:", finish)
 print("model named in the answer:", answer.get("model"))
 calls = message.get("tool_calls") or []
-usable = False
-for call in calls:
-    function = (call or {}).get("function") or {}
+exact = False
+if len(calls) == 1 and isinstance(calls[0], dict):
+    function = calls[0].get("function") or {}
     try:
         arguments = json.loads(function.get("arguments") or "")
     except ValueError:
         arguments = None
-    if function.get("name") == "nop" and isinstance(arguments, dict):
-        usable = True
-print("tool calls:", len(calls), "- a usable call of nop" if usable else "- NO usable call of nop")
+    exact = bool(calls[0].get("id")) and function.get("name") == "nop" and arguments == {"reason": "test"}
+print("tool calls:", len(calls), "- one call of nop with an ID and the reason asked for" if exact else "- NOT exactly the one call asked for")
 where = [name for name in ("reasoning_content", "reasoning", "reasoning_details") if message.get(name)]
 if isinstance(message.get("content"), str) and "<think>" in message["content"]:
     where.append("inside content, in <think> tags")
 print("reasoning returned in:", ", ".join(where) or "nowhere")
 usage = answer.get("usage") or {}
 print("tokens:", {name: usage[name] for name in ("prompt_tokens", "completion_tokens", "total_tokens") if isinstance(usage.get(name), int)})
-print("RESULT:", "iter could use this answer." if usable and status == 200 else "iter could NOT use this answer.")
+# One test decides both the last line and the exit status. iter itself refuses an answer
+# that ended with no finish reason or with "error".
+usable = status == 200 and finish not in (None, "error") and exact
+print("RESULT:", "iter could use this answer." if usable else "iter could NOT use this answer.")
 sys.exit(0 if usable else 1)
 ' "$url" "$model" "$max_tokens"
 unset key

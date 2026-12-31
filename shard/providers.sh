@@ -45,7 +45,8 @@ provider_model() {
 # answer together must fit the context, so a model with 128 thousand tokens of
 # context gets half of iter's usual 65536.
 model_max_tokens() {
-    context=$(provider_models "$1" | sed -n "s|^$2 ||p")
+    # The whole name is compared as text; a dot in it is not a wildcard.
+    context=$(provider_models "$1" | awk -v model="$2" '$1 == model { print $2 }')
     [ -n "$context" ] || return 0
     if [ "$context" -ge 256 ]; then echo 65536; else echo 32768; fi
 }

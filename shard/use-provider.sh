@@ -25,7 +25,8 @@
 # owner's supersede record. iter's log shows each call ending; run this just
 # after one.
 #
-# The model changes. iter reads the model name only when it starts, a request it
+# The model changes. NOT ENABLED YET: the script says what it would do and
+# refuses (see the note in the code). iter reads the model name only when it starts, a request it
 # has already signed keeps the old name, and the bridge sends as soon as it has a
 # key. So the order is fixed, and each step is checked before the next:
 #   1. wait until iter has no request outstanding, no tool call in progress and
@@ -58,12 +59,25 @@ running_iter() { docker inspect --format '{{range .Config.Env}}{{println .}}{{en
 iter_state() { docker inspect --format '{{.State.Status}}' rnode.iter 2>/dev/null || echo missing; }
 
 # Prints what iter still has outstanding in its work directory, one word per
-# item, or nothing. Works whether iter is running or stopped.
+# item, or nothing. Works whether iter is running or stopped. Fails, printing
+# nothing, if the work directory cannot be read: a failed look must never count
+# as "nothing outstanding".
 outstanding() {
-    docker run --rm --network none --read-only -v docker_iter-work:/work:ro --entrypoint sh if-iter -c '
+    volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/work"}}{{.Name}}{{end}}{{end}}' rnode.iter) || return 1
+    [ -n "$volume" ] || return 1
+    seen=$(docker run --rm --network none --read-only -v "$volume:/work:ro" --entrypoint sh if-iter -c '
+        [ -r /work/experience.json ] || exit 1
         [ ! -e /work/chain_pending.json ] || echo request
         [ ! -e /work/tool_progress.json ] || echo tool-call
-        [ ! -e /work/hold.txt ] || echo hold'
+        [ ! -e /work/hold.txt ] || echo hold
+        echo read') || return 1
+    # "read" is printed last, after iter's own saved experience was found readable.
+    [ "$(printf '%s\n' "$seen" | tail -n 1)" = read ] || return 1
+    printf '%s\n' "$seen" | sed '$d'
+}
+cannot_read() {
+    echo "iter's work directory could not be read, so what is outstanding is not known. Nothing was changed." >&2
+    exit 1
 }
 
 check=
@@ -106,17 +120,30 @@ else
         echo "starting a stopped one resumes its spending. Start it yourself first (shard/up.sh iter) or leave it." >&2
         exit 1
     fi
-    held=$(outstanding | grep -x hold || true)
-    if [ -n "$held" ]; then
+    items=$(outstanding) || cannot_read
+    if printf '%s\n' "$items" | grep -qx hold; then
         echo "iter is held. End the hold first (shard/show-hold.sh says how). Nothing was changed." >&2
         exit 1
     fi
 fi
 
 if [ -n "$check" ]; then
-    [ -z "$change_model" ] || echo "Outstanding in iter's work directory now: $(outstanding | tr '\n' ' ')"
+    [ -z "$change_model" ] || echo "Outstanding in iter's work directory now: $(printf '%s' "$items" | tr '\n' ' ')"
     echo "Check only: nothing was changed."
     exit 0
+fi
+
+if [ -n "$change_model" ]; then
+    # Not enabled. Codex's review of 2026-12-31 (dort/f1t3r, claude_model_change_review_by_codex.md)
+    # found that the three files being absent does not mark a point at which iter may be stopped:
+    # between its two saves at the end of a step a restart restores different loop state, and
+    # between taking a queued message and saving the queue a restart answers the message twice.
+    # A request whose first send had an uncertain outcome can also leave no file behind. iter has
+    # to offer a pause between complete steps before this sequence can be trusted, and that is a
+    # change to iter and a rollout. The steps below are kept as the procedure to finish then.
+    echo "Changing the model is not enabled yet: iter cannot yet be paused between complete steps." >&2
+    echo "Nothing was changed. The trial of a model does not need it: shard/singularity-try-model.sh" >&2
+    exit 1
 fi
 
 # local.yml takes these from this shell's environment before the .env file. A
@@ -126,18 +153,27 @@ unset PROVIDER_URL LLM_MODEL MAX_TOKENS
 
 if [ -n "$change_model" ]; then
     echo "Waiting for iter to have nothing outstanding (up to $((SETTLE_WAIT_SECONDS / 60)) minutes)..."
+    iter_id=$(docker inspect --format '{{.Id}}' rnode.iter)
     waited=0
-    while [ -n "$(outstanding)" ]; do
+    while items=$(outstanding) || cannot_read; [ -n "$items" ]; do
         [ "$waited" -lt "$SETTLE_WAIT_SECONDS" ] ||
-            { echo "iter still has work outstanding: $(outstanding | tr '\n' ' '). Nothing was changed; try again later." >&2; exit 1; }
+            { echo "iter still has work outstanding: $(printf '%s' "$items" | tr '\n' ' '). Nothing was changed; try again later." >&2; exit 1; }
         sleep 5
         waited=$((waited + 5))
     done
-    docker stop rnode.iter >/dev/null
-    left=$(outstanding | tr '\n' ' ')
-    if [ -n "$left" ]; then
-        docker start rnode.iter >/dev/null
-        echo "iter began new work as it was being stopped ($left). It is running again as before." >&2
+    # The same container, still running: the owner may have stopped or replaced it during the wait.
+    if [ "$(docker inspect --format '{{.Id}} {{.State.Status}}' rnode.iter 2>/dev/null)" != "$iter_id running" ]; then
+        echo "iter was stopped or replaced while this script waited. Nothing was changed." >&2
+        exit 1
+    fi
+    docker stop "$iter_id" >/dev/null
+    if ! items=$(outstanding); then
+        echo "iter is stopped and its work directory could not be read. It is left stopped; nothing else was changed." >&2
+        exit 1
+    fi
+    if [ -n "$items" ]; then
+        docker start "$iter_id" >/dev/null
+        echo "iter began new work as it was being stopped ($(printf '%s' "$items" | tr '\n' ' ')). It is running again as before." >&2
         echo "Nothing was changed; try again." >&2
         exit 1
     fi
@@ -164,18 +200,24 @@ if [ "$(running_url)" != "$url" ]; then
     [ -z "$change_model" ] || echo "iter is stopped. Saved choice and running bridge disagree; see shard/use-provider.sh" >&2
     exit 1
 fi
-if [ "$(docker inspect --format '{{.Id}}' rnode.bridge)" = "$bridge_before" ]; then
-    need_key=
-else
+if [ "$(docker inspect --format '{{.Id}}' rnode.bridge)" != "$bridge_before" ]; then
     need_key=1
+elif [ -n "$change_model" ]; then
+    # Same provider, so the bridge was not recreated and still holds its key. It must not
+    # send while iter is being started and checked: restarting it empties the key directory.
+    docker restart rnode.bridge >/dev/null
+    need_key=1
+else
+    need_key=
 fi
 
 if [ -n "$change_model" ]; then
     ./up.sh iter >/dev/null
     actual=$(running_iter LLM_MODEL)
-    if [ "$actual" != "$model" ] || [ "$(running_iter MAX_TOKENS)" != "$max_tokens" ]; then
-        docker stop rnode.iter >/dev/null
-        echo "iter started asking for ${actual:-(unknown)}, not $model. It has been stopped. Do not enter a key." >&2
+    if [ "$(iter_state)" != running ] || [ "$actual" != "$model" ] || [ "$(running_iter MAX_TOKENS)" != "$max_tokens" ]; then
+        docker stop rnode.iter >/dev/null 2>&1 || true
+        echo "iter is $(iter_state) and was started asking for ${actual:-(unknown)}; wanted: running, $model." >&2
+        echo "It has been stopped. Do not enter a key." >&2
         exit 1
     fi
     echo "iter is running and asks for $actual."
