@@ -40,12 +40,19 @@ except urllib.error.HTTPError as error:
 models = answer.get("data", answer) if isinstance(answer, dict) else answer
 if not isinstance(models, list):
     sys.exit("The provider answered, but not with a list of models. Nothing can be concluded from this.")
+shown_count = 0
 for model in models:
     # Only the model name and a few plain fields, not whatever else the entry holds.
     if isinstance(model, dict) and isinstance(model.get("id"), str):
         shown = {name: model[name] for name in ("owned_by", "context_length", "context_size", "max_tokens")
                  if isinstance(model.get(name), (str, int))}
         print(model["id"], json.dumps(shown) if shown else "")
-print(f"{len(models)} models", file=sys.stderr)
+        shown_count += 1
+    elif isinstance(model, str):
+        print(model)
+        shown_count += 1
+if not shown_count:
+    sys.exit("The provider answered with a list that holds no model names. Nothing can be concluded from this.")
+print(f"{shown_count} models", file=sys.stderr)
 '
 unset key

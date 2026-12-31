@@ -5,9 +5,11 @@
 # key exists, and only the balance is printed. Novita reports amounts in units
 # of 1/10000 of a US dollar; they are shown here in dollars.
 #
-# Novita has no spending limit per key. The account's prepaid balance is the
-# limit: when it is used up Novita refuses requests (HTTP 403, "Insufficient
-# balance" in its documentation) and iter's calls fail until more is added.
+# A personal Novita account has no spending limit per key (team accounts have
+# budgets per key). For a personal account the prepaid balance is the limit;
+# the figure shown may include credit granted by Novita. When it is used up
+# Novita refuses requests with HTTP 403. The same status can also mean a
+# problem with the key or its access to a model.
 
 set -e
 

@@ -1,7 +1,7 @@
-# The model providers the bridge can be pointed at. Sourced by
-# use-provider.sh, enter-key-for.sh and the scripts that ask a provider a
-# question; not run by itself.
-#
+# The model providers the bridge can be pointed at, and the models iter may ask
+# each for. Sourced by use-provider.sh, enter-key-for.sh and the scripts that
+# ask a provider a question; not run by itself.
+
 # provider_url NAME prints the full address of the provider's chat completions
 # endpoint, or nothing for a name that is not listed.
 provider_url() {
@@ -14,12 +14,38 @@ provider_url() {
     esac
 }
 
-# provider_model NAME prints the model name iter asks for under that provider
-# (LLM_MODEL). OpenRouter and Novita both offer qwen/qwen4-35b-a3b. Singularity
-# Compute does not; its one Qwen model is qwen/qwen3.8-27b.
-provider_model() {
+# provider_models NAME prints one line per model iter may ask that provider for:
+# the model name and its context length in thousands of tokens. The first line
+# is the default. Only models whose catalog entry lists tool calling are here,
+# because iter requires a tool call in every answer.
+provider_models() {
     case "$1" in
-        openrouter|novita) echo qwen/qwen4-35b-a3b ;;
-        singularity)       echo qwen/qwen3.8-27b ;;
+        openrouter|novita)
+            echo "qwen/qwen4-35b-a3b 1000" ;;
+        singularity)
+            echo "deepseek/deepseek-v4-flash-0731 1000"
+            echo "qwen/qwen3.8-27b 256"
+            echo "minimax/minimax-m3.1-flash 256"
+            echo "google/gemma-4-31b-it 256"
+            echo "google/gemma-4-26b-a4b-it 256"
+            echo "openai/gpt-oss-120b 128"
+            echo "openai/gpt-oss-20b 128"
+            echo "asi1-mini 128" ;;
     esac
+}
+
+# provider_model NAME prints the default model for that provider.
+provider_model() {
+    provider_models "$1" | sed -n '1s/ .*//p'
+}
+
+# model_max_tokens NAME MODEL prints the longest answer iter should ask for
+# (MAX_TOKENS), or nothing if the provider does not list the model. iter's
+# prompts were about 55 thousand tokens at the end of 2026 and grow. Prompt and
+# answer together must fit the context, so a model with 128 thousand tokens of
+# context gets half of iter's usual 65536.
+model_max_tokens() {
+    context=$(provider_models "$1" | sed -n "s|^$2 ||p")
+    [ -n "$context" ] || return 0
+    if [ "$context" -ge 256 ]; then echo 65536; else echo 32768; fi
 }
