@@ -19,7 +19,10 @@ set -e
 
 expected=$(provider_url "$1")
 [ -n "$expected" ] || { echo "Usage: shard/enter-key-for.sh openrouter|novita|singularity" >&2; exit 1; }
-url=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' rnode.bridge | sed -n 's/^--provider-url=//p')
+# The check and the write below use one container, named by its ID, so that a
+# bridge started in between under the same name cannot receive the key.
+bridge=$(docker inspect --format '{{.Id}}' rnode.bridge)
+url=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' "$bridge" | sed -n 's/^--provider-url=//p')
 if [ "$url" != "$expected" ]; then
     echo "The running bridge sends its key to: ${url:-(could not be read)}" >&2
     echo "That is not $expected. Run shard/use-provider.sh $1 first. No key was read." >&2
@@ -39,6 +42,6 @@ if [ -t 0 ]; then
 fi
 [ -n "$key" ] || { echo "No key entered." >&2; exit 1; }
 
-printf '%s' "$key" | docker exec -i rnode.bridge sh -c 'umask 077 && cat > /run/provider-key/key'
+printf '%s' "$key" | docker exec -i "$bridge" sh -c 'umask 077 && cat > /run/provider-key/key'
 unset key
 echo "Key written to the bridge container." >&2

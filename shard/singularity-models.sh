@@ -35,17 +35,17 @@ try:
     with urllib.request.urlopen(request, timeout=30) as reply:
         answer = json.load(reply)
 except urllib.error.HTTPError as error:
-    text = error.read()[:400].decode("utf-8", "replace")
-    sys.exit(f"The provider answered HTTP {error.code}: {text}")
+    # Only the status: what a provider puts in an error body is not known in advance.
+    sys.exit(f"The provider answered HTTP {error.code}.")
 models = answer.get("data", answer) if isinstance(answer, dict) else answer
 if not isinstance(models, list):
-    sys.exit("Unexpected answer: " + json.dumps(answer)[:600])
+    sys.exit("The provider answered, but not with a list of models. Nothing can be concluded from this.")
 for model in models:
-    if not isinstance(model, dict):
-        print(model)
-        continue
-    rest = {name: value for name, value in model.items() if name not in ("id", "object") and value not in (None, "", [], {})}
-    print(model.get("id"), json.dumps(rest, ensure_ascii=False) if rest else "")
+    # Only the model name and a few plain fields, not whatever else the entry holds.
+    if isinstance(model, dict) and isinstance(model.get("id"), str):
+        shown = {name: model[name] for name in ("owned_by", "context_length", "context_size", "max_tokens")
+                 if isinstance(model.get(name), (str, int))}
+        print(model["id"], json.dumps(shown) if shown else "")
 print(f"{len(models)} models", file=sys.stderr)
 '
 unset key

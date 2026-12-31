@@ -16,9 +16,14 @@
 # bridge from the pinned rollout commit, as every start does, so this changes
 # the provider address and nothing else. Restarting the bridge empties the
 # memory-backed directory that holds the provider key: enter the key for the
-# chosen provider afterwards (shard/enter-novita-key.sh for Novita,
-# shard/enter-provider-key.sh for OpenRouter, shard/enter-singularity-key.sh
-# for Singularity Compute). Until then the bridge waits and sends nothing.
+# chosen provider afterwards with "shard/enter-key-for.sh NAME", which refuses
+# unless the running bridge calls that provider. Until then the bridge waits
+# and sends nothing.
+#
+# Choose the moment. Stopping the bridge while a call to the provider is in
+# progress leaves that call's outcome unknown, and iter then holds until the
+# owner's supersede record. iter's log shows each call ending (FAILURE or LLM);
+# run this just after one.
 #
 # iter is not restarted by this script. OpenRouter and Novita offer the same
 # model under the same name, so between those two iter needs no restart and
@@ -43,10 +48,34 @@ url=$(provider_url "$1")
 [ -n "$url" ] || { echo "Usage: shard/use-provider.sh [openrouter|novita|singularity]" >&2; exit 1; }
 
 model=$(provider_model "$1")
-sed -i -e '/^PROVIDER_URL=/d' -e '/^LLM_MODEL=/d' "$env_file"
-printf 'PROVIDER_URL=%s\nLLM_MODEL=%s\n' "$url" "$model" >> "$env_file"
-echo "The bridge will call: $url"
+
+# local.yml takes PROVIDER_URL and LLM_MODEL from this shell's environment before
+# the .env file. A value exported earlier in this terminal would override the choice.
+unset PROVIDER_URL LLM_MODEL
+
+# Replace the two lines in a complete copy of the file and move it into place, so
+# that a last line without a line end cannot be joined to the new ones.
+new_file=$(mktemp "$env_file.XXXXXX")
+trap 'rm -f "$new_file"' EXIT
+chmod --reference="$env_file" "$new_file"
+{ sed -e '/^PROVIDER_URL=/d' -e '/^LLM_MODEL=/d' "$env_file"
+  [ -z "$(tail -c 1 "$env_file")" ] || echo
+  printf 'PROVIDER_URL=%s\nLLM_MODEL=%s\n' "$url" "$model"; } > "$new_file"
+mv "$new_file" "$env_file"
+trap - EXIT
+
 ./up.sh bridge
+
+# What counts is what the running bridge was started with, not what the file says.
+running_url=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' rnode.bridge | sed -n 's/^--provider-url=//p')
+if [ "$running_url" != "$url" ]; then
+    echo "The running bridge calls ${running_url:-(could not be read)}, not $url. Do not enter a key." >&2
+    exit 1
+fi
+echo
+echo "The running bridge calls: $running_url"
+echo "It is waiting for the $1 key. Ignore the line above that names enter-provider-key.sh; run:"
+echo "    shard/enter-key-for.sh $1"
 
 # iter names the model in every request. It reads LLM_MODEL only when it starts.
 running=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' rnode.iter 2>/dev/null | sed -n 's/^LLM_MODEL=//p')

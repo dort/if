@@ -11,13 +11,14 @@
 
 set -e
 
-url=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' rnode.bridge | sed -n 's/^--provider-url=//p')
+bridge=$(docker inspect --format '{{.Id}}' rnode.bridge)
+url=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' "$bridge" | sed -n 's/^--provider-url=//p')
 case "$url" in
     https://api.novita.ai/*) ;;
     *) echo "The running bridge calls ${url:-(could not be read)}, not Novita. Nothing was sent." >&2; exit 1 ;;
 esac
 
-docker exec -i rnode.bridge python - <<'PYTHON'
+docker exec -i "$bridge" python - <<'PYTHON'
 import json, sys, urllib.error, urllib.request
 from pathlib import Path
 
@@ -31,8 +32,12 @@ try:
     with urllib.request.urlopen(request, timeout=30) as reply:
         balance = json.load(reply)
 except urllib.error.HTTPError as error:
-    sys.exit(f"Novita answered HTTP {error.code}: {error.read()[:300].decode('utf-8', 'replace')}")
-for name in ("availableBalance", "cashBalance", "pendingCharges", "creditLimit", "outstandingInvoices"):
+    # Only the status: what a provider puts in an error body is not known in advance.
+    sys.exit(f"Novita answered HTTP {error.code}.")
+names = ("availableBalance", "cashBalance", "pendingCharges", "creditLimit", "outstandingInvoices")
+if not isinstance(balance, dict) or "availableBalance" not in balance:
+    sys.exit("Novita answered, but not with a balance in the documented form. Nothing can be concluded from this.")
+for name in names:
     if name in balance:
         print(f"{name}: ${int(balance[name]) / 10000:.4f}")
 PYTHON
