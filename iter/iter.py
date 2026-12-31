@@ -427,6 +427,7 @@ Path("transformations").mkdir(exist_ok=True)
 channel_errors = []
 post_task_mode, autonomous_steps, new_burst, pending_event_append = False, 0, True, ([], False)
 consecutive_errors = 0
+loop_state_unsaved = False  # set while the loop state in memory is ahead of loop_state.json at the end of a step
 automatic_supersedes = 0  # supersedes decided by the loop's own rule since the last completed step; saved in loop_state.json
 try: # restore loop state saved alongside experience, so a restart continues where it left off
     with open("loop_state.json", "r", encoding="utf-8") as file:
@@ -469,6 +470,13 @@ while True:
         experience = experience[1:]
     history_checkpoint = len(experience) #before user input
     try:
+        # A save of the loop state that failed at the end of the step before, or after the wait, is repeated
+        # first. Until it succeeds the loop neither acknowledges a pause nor takes input nor asks the model:
+        # the step's result is in the history, and a restart from the older loop state would continue the
+        # finished task or lose a message received during the wait (found by Codex with a probe).
+        if loop_state_unsaved:
+            save_loop_state()
+            loop_state_unsaved = False
         # The one place at which the loop may be stopped without losing or repeating anything; see the function.
         utils.pause_between_steps(SESSION_ID, HOLD_FILE, tui.status)
         time.sleep(DEFAULT_DELAY)
@@ -619,6 +627,7 @@ while True:
         history_checkpoint = len(experience) #tool calls succeeded, even on later exception we won't unroll them
         save_experience(experience)
         utils.release_attempt()  # only now: a stop before the save reads the same answer from the chain again
+        loop_state_unsaved = True  # from here the loop state in memory is ahead of the file until the save below
         autonomous_steps = 0 if user_task else autonomous_steps + 1
         # nop ends the present task only if a nop call of this answer returned without an error. A nop whose
         # arguments were invalid, or that failed, has told the model so in its result and ends nothing (found
@@ -640,6 +649,7 @@ while True:
         # started again must know that this step is complete: after nop the user's task has ended, and the
         # step's one automatic supersede is available again (found by Codex in review).
         save_loop_state()
+        loop_state_unsaved = False
         # Messages received during a hold inside this step are already in pending_event_append, saved, and
         # their senders have been told so. The pause must not replace them: before, it assigned the result of
         # the wait to the whole pair, and a message acknowledged during a tool hold was overwritten and never
@@ -648,8 +658,10 @@ while True:
         # wait is added after what is there, and the user-task flag is kept if either had it.
         if pause and not pending_event_append[0]:
             events, user_task_during_wait = slow_wait_for_input(experience, channel_errors)
+            loop_state_unsaved = True  # what arrived during the wait is in memory only until the save below
             pending_event_append = (pending_event_append[0] + events, pending_event_append[1] or user_task_during_wait)
             save_loop_state()
+            loop_state_unsaved = False
         consecutive_errors = 0
     except KeyboardInterrupt:
         tui.stopped()

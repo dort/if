@@ -877,3 +877,54 @@ class PauseBetweenStepsTests(unittest.TestCase):
             os.unlink(utils.PAUSE_REQUEST_FILE)
 
         self.assertTrue(self.pause(sleep))
+
+    def test_the_acknowledgement_names_the_request_it_answers(self):
+        Path(utils.PAUSE_REQUEST_FILE).write_text("request-A\n")
+
+        def sleep(seconds):
+            self.assertEqual(json.loads(Path(utils.PAUSE_ACK_FILE).read_text())["request"], "request-A")
+            os.unlink(utils.PAUSE_REQUEST_FILE)
+
+        self.assertTrue(self.pause(sleep))
+
+    def test_a_new_request_during_the_pause_gets_its_own_acknowledgement(self):
+        # Codex's retry: the caller withdraws request A and asks again as B before the loop has removed the
+        # acknowledgement of A. An acknowledgement must never be readable as an answer to another request.
+        Path(utils.PAUSE_REQUEST_FILE).write_text("request-A")
+        seen = []
+
+        def sleep(seconds):
+            seen.append(json.loads(Path(utils.PAUSE_ACK_FILE).read_text())["request"])
+            if len(seen) == 1:
+                Path(utils.PAUSE_REQUEST_FILE).write_text("request-B")
+            elif len(seen) == 3:
+                os.unlink(utils.PAUSE_REQUEST_FILE)
+
+        self.assertTrue(self.pause(sleep))
+        self.assertEqual(seen, ["request-A", "request-B", "request-B"])
+        self.assertFalse(os.path.exists(utils.PAUSE_ACK_FILE))
+
+    def test_a_request_made_while_the_old_acknowledgement_is_removed_cannot_read_it_as_its_own(self):
+        # The loop saw the withdrawal of A; B is created just before the old acknowledgement is deleted. What B's
+        # caller can read at that moment names A, not B, and the loop then answers B itself.
+        Path(utils.PAUSE_REQUEST_FILE).write_text("request-A")
+        real_unlink = os.unlink
+        read_by_retry, later = [], []
+
+        def sleep(seconds):
+            if not read_by_retry:
+                real_unlink(utils.PAUSE_REQUEST_FILE)
+            else:
+                later.append(json.loads(Path(utils.PAUSE_ACK_FILE).read_text())["request"])
+                real_unlink(utils.PAUSE_REQUEST_FILE)
+
+        def unlink(path):
+            if path == utils.PAUSE_ACK_FILE and not read_by_retry:
+                Path(utils.PAUSE_REQUEST_FILE).write_text("request-B")
+                read_by_retry.append(json.loads(Path(utils.PAUSE_ACK_FILE).read_text())["request"])
+            real_unlink(path)
+
+        with patch.object(utils.os, "unlink", unlink):
+            self.pause(sleep)
+        self.assertEqual(read_by_retry, ["request-A"])
+        self.assertEqual(later, ["request-B"])  # the second request was answered before the loop went on

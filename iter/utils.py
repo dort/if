@@ -142,35 +142,52 @@ def pause_between_steps(session, hold_file, announce, sleep=time.sleep):
     """Pauses the loop for as long as PAUSE_REQUEST_FILE exists, and says so in PAUSE_ACK_FILE. Returns whether it
     paused.
 
-    The loop calls this at one place only: at the start of a pass, before it receives input or builds a request.
-    There the step before is complete, its experience and its loop state are both saved, and nothing has been
-    taken from a channel or signed for the next one. Stopping the process while PAUSE_ACK_FILE names this session
-    therefore loses nothing and repeats nothing. Stopping it at another moment can: between the two saves at the
-    end of a step a restart restores other loop state, and between taking a message and saving the queue a
-    restart answers the message twice (Codex's review of 2026-12-31).
+    The loop calls this at one place only: at the start of a pass, before it receives input or builds a request,
+    and after it has made sure that the step before is saved in full. There nothing has been taken from a channel
+    or signed for the next step. Stopping the process while PAUSE_ACK_FILE answers the caller's request therefore
+    loses nothing and repeats nothing. Stopping it at another moment can: between the two saves at the end of a
+    step a restart restores other loop state, and between taking a message and saving the queue a restart answers
+    the message twice (Codex's review of 2026-12-31).
+
+    The request file holds an identifier chosen by whoever asks, and the acknowledgement repeats it beside this
+    session. A caller accepts only an acknowledgement that names its own request: one left from an earlier
+    request, which the loop is about to delete, names that earlier request (Codex's cancellation race).
 
     A request is not answered while an attempt, a tool call or a hold is open; that work is finished first and
     the request stays for the next pass. An acknowledgement left by a loop that was stopped is removed."""
+    def request():
+        try:
+            with open(PAUSE_REQUEST_FILE, "r", encoding="utf-8") as file:
+                return file.read().strip()
+        except FileNotFoundError:
+            return None
+
     def remove_ack():
         try:
             os.unlink(PAUSE_ACK_FILE)
         except FileNotFoundError:
             pass
 
-    if not os.path.exists(PAUSE_REQUEST_FILE):
-        remove_ack()
-        return False
-    if any(os.path.exists(path) for path in (CHAIN_PENDING_FILE, TOOL_PROGRESS_FILE, hold_file)):
-        remove_ack()
-        return False
-    with open("pause_ack.tmp", "w", encoding="utf-8") as file:
-        json.dump({"session": session, "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, file)
-    os.replace("pause_ack.tmp", PAUSE_ACK_FILE)
-    announce("Paused between steps at the owner's request")
-    while os.path.exists(PAUSE_REQUEST_FILE):
+    paused, answered = False, None
+    while True:
+        asked = request()
+        if asked is None:
+            remove_ack()
+            if request() is None:  # asked again while the acknowledgement was being removed: answer that request
+                return paused
+            continue
+        if any(os.path.exists(path) for path in (CHAIN_PENDING_FILE, TOOL_PROGRESS_FILE, hold_file)):
+            remove_ack()
+            return paused
+        if not paused or asked != answered:
+            with open("pause_ack.tmp", "w", encoding="utf-8") as file:
+                json.dump({"session": session, "request": asked,
+                           "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, file)
+            os.replace("pause_ack.tmp", PAUSE_ACK_FILE)
+            if not paused:
+                announce("Paused between steps at the owner's request")
+            paused, answered = True, asked
         sleep(1)
-    remove_ack()
-    return True
 
 def release_attempt():
     """Deletes the stored attempt. Called when its answer has been used: what the answer led to is saved, or the
