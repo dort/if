@@ -485,10 +485,22 @@ while True:
             received, user_task = receive(experience, channel_errors)
             event_append = event_append + received
         if event_append:
+            # Kept in memory as queued until both saves below have succeeded. A message just taken from a
+            # channel exists nowhere else: if the save of the history fails, the failure handler cuts the
+            # history back, and without this the message was gone (found by Codex with a probe).
+            pending_event_append = (event_append, user_task)
+            loop_state_unsaved = True  # the queue in memory is ahead of the file until the second save below
             tui.incoming("\n".join(message_text(event) for event in event_append))
             timestamp = "Step " + get_current_time() + ": "
             experience.extend(prefix_message(event, timestamp) for event in event_append)
             save_experience(experience)
+            # The input is now in the saved history. If the save of the loop state below fails, the history in
+            # memory must keep it (the failure handler cuts back to the checkpoint) and the queue must not be
+            # read as still holding it: the save is repeated at the start of the next pass, before a pause is
+            # acknowledged or anything else is done. Before, such a failure let a pause be acknowledged with
+            # the input in the file's history and in the file's queue, so a restart took it twice, and a
+            # cancelled pause went on without it (found by Codex with a probe).
+            history_checkpoint = len(experience)
             pending_event_append = ([], False)
             if user_task:
                 # Set before the state is saved. A loop that is stopped later in this step and started
@@ -496,6 +508,7 @@ while True:
                 # in the history and is not received a second time.
                 autonomous_steps, new_burst, post_task_mode = 0, False, False
             save_loop_state()
+            loop_state_unsaved = False
         if user_task:
             autonomous_steps, new_burst, post_task_mode = 0, False, False
             base_temporary_message = []
