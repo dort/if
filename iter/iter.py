@@ -193,6 +193,11 @@ def slow_wait_for_input(experience, channel_errors):
     events = []
     for second in range(SLOW_STEP_DELAY):
         time.sleep(1)
+        if os.path.exists(utils.PAUSE_REQUEST_FILE):
+            # The owner asks for a pause. It is answered at the start of the next pass, so the wait ends here,
+            # before anything more is taken from a channel; otherwise an idle loop would answer only when the
+            # wait is over, up to SLOW_STEP_DELAY seconds later. The rest of this wait is not made up afterwards.
+            return events, False
         received, user_task = receive(experience, channel_errors)
         events.extend(received)
         if received:  # wake on any event: user tasks and non-task channel results (e.g. a finished job)
