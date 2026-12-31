@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 # --------------------------------------------------------------------
@@ -23,6 +24,8 @@ TOOL_PROGRESS_FILE = "tool_progress.json"  # which tool calls of the stored atte
 # its tool is listed here and its file in the work directory still equals the file shipped with this program.
 REPEAT_SAFE_TOOLS = ("nop", "tui_panel")
 CHAIN_PENDING_FILE = "chain_pending.json"  # the stored attempt: kept until release_attempt or supersede_attempt
+PAUSE_REQUEST_FILE = "pause_request"  # created by the owner's script to ask the loop to pause between two steps
+PAUSE_ACK_FILE = "pause_ack"          # written by the loop while it is paused for that request
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "500"))  # seconds to wait for each of: request finalized, response finalized
 MODEL = os.getenv("LLM_MODEL", "qwen/qwen4-35b-a3b")
 BACKUP_MODEL = os.getenv("LLM_BACKUP_MODEL", "")
@@ -134,6 +137,40 @@ def _chain_completion(client, extra_body=None, **kwargs):
         os.unlink(CHAIN_PENDING_FILE)
         raise
     return completion
+
+def pause_between_steps(session, hold_file, announce, sleep=time.sleep):
+    """Pauses the loop for as long as PAUSE_REQUEST_FILE exists, and says so in PAUSE_ACK_FILE. Returns whether it
+    paused.
+
+    The loop calls this at one place only: at the start of a pass, before it receives input or builds a request.
+    There the step before is complete, its experience and its loop state are both saved, and nothing has been
+    taken from a channel or signed for the next one. Stopping the process while PAUSE_ACK_FILE names this session
+    therefore loses nothing and repeats nothing. Stopping it at another moment can: between the two saves at the
+    end of a step a restart restores other loop state, and between taking a message and saving the queue a
+    restart answers the message twice (Codex's review of 2026-12-31).
+
+    A request is not answered while an attempt, a tool call or a hold is open; that work is finished first and
+    the request stays for the next pass. An acknowledgement left by a loop that was stopped is removed."""
+    def remove_ack():
+        try:
+            os.unlink(PAUSE_ACK_FILE)
+        except FileNotFoundError:
+            pass
+
+    if not os.path.exists(PAUSE_REQUEST_FILE):
+        remove_ack()
+        return False
+    if any(os.path.exists(path) for path in (CHAIN_PENDING_FILE, TOOL_PROGRESS_FILE, hold_file)):
+        remove_ack()
+        return False
+    with open("pause_ack.tmp", "w", encoding="utf-8") as file:
+        json.dump({"session": session, "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, file)
+    os.replace("pause_ack.tmp", PAUSE_ACK_FILE)
+    announce("Paused between steps at the owner's request")
+    while os.path.exists(PAUSE_REQUEST_FILE):
+        sleep(1)
+    remove_ack()
+    return True
 
 def release_attempt():
     """Deletes the stored attempt. Called when its answer has been used: what the answer led to is saved, or the

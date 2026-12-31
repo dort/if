@@ -464,6 +464,8 @@ while True:
         experience = experience[1:]
     history_checkpoint = len(experience) #before user input
     try:
+        # The one place at which the loop may be stopped without losing or repeating anything; see the function.
+        utils.pause_between_steps(SESSION_ID, HOLD_FILE, tui.status)
         time.sleep(DEFAULT_DELAY)
         event_append, user_task = pending_event_append
         if not user_task:

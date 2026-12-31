@@ -816,3 +816,64 @@ class OwnerRecordCommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PauseBetweenStepsTests(unittest.TestCase):
+    """The owner's script asks iter to pause by creating a file. iter may be stopped safely only between
+    complete steps, so the loop answers the request at one place, after both saves of a step, and only when no
+    attempt, tool call or hold is open (Codex's review of the model change, 2026-12-31)."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.previous = os.getcwd()
+        os.chdir(self.directory.name)
+        self.addCleanup(os.chdir, self.previous)
+        self.announced = []
+
+    def pause(self, sleep):
+        return utils.pause_between_steps("session-1", "hold.txt", self.announced.append, sleep=sleep)
+
+    def test_without_a_request_the_loop_goes_on_and_writes_nothing(self):
+        self.assertFalse(self.pause(sleep=lambda seconds: self.fail("must not wait")))
+        self.assertEqual(os.listdir("."), [])
+
+    def test_a_request_is_acknowledged_and_held_until_it_is_withdrawn(self):
+        Path(utils.PAUSE_REQUEST_FILE).write_text("")
+        seen = []
+
+        def sleep(seconds):
+            seen.append(json.loads(Path(utils.PAUSE_ACK_FILE).read_text()))
+            if len(seen) == 3:
+                os.unlink(utils.PAUSE_REQUEST_FILE)
+
+        self.assertTrue(self.pause(sleep))
+        self.assertEqual(len(seen), 3)                      # it stayed paused for as long as the request was there
+        self.assertEqual({ack["session"] for ack in seen}, {"session-1"})
+        self.assertFalse(os.path.exists(utils.PAUSE_ACK_FILE))  # and says so no longer once it runs again
+        self.assertEqual(len(self.announced), 1)
+
+    def test_open_work_is_finished_before_a_request_is_answered(self):
+        for open_work in (utils.CHAIN_PENDING_FILE, utils.TOOL_PROGRESS_FILE, "hold.txt"):
+            with self.subTest(open_work=open_work):
+                Path(utils.PAUSE_REQUEST_FILE).write_text("")
+                Path(open_work).write_text("{}")
+                self.assertFalse(self.pause(sleep=lambda seconds: self.fail("must not wait")))
+                self.assertFalse(os.path.exists(utils.PAUSE_ACK_FILE))
+                self.assertTrue(os.path.exists(utils.PAUSE_REQUEST_FILE))  # the request stays for the next complete step
+                os.unlink(open_work)
+
+    def test_an_acknowledgement_left_by_a_stopped_loop_is_removed(self):
+        Path(utils.PAUSE_ACK_FILE).write_text(json.dumps({"session": "an earlier session"}))
+        self.assertFalse(self.pause(sleep=lambda seconds: self.fail("must not wait")))
+        self.assertFalse(os.path.exists(utils.PAUSE_ACK_FILE))
+
+    def test_an_acknowledgement_names_this_session_even_if_an_older_one_was_left(self):
+        Path(utils.PAUSE_REQUEST_FILE).write_text("")
+        Path(utils.PAUSE_ACK_FILE).write_text(json.dumps({"session": "an earlier session"}))
+
+        def sleep(seconds):
+            self.assertEqual(json.loads(Path(utils.PAUSE_ACK_FILE).read_text())["session"], "session-1")
+            os.unlink(utils.PAUSE_REQUEST_FILE)
+
+        self.assertTrue(self.pause(sleep))
