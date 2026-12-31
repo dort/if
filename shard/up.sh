@@ -126,7 +126,9 @@ case "$1" in
             --to-public-key "$ITER_PUBLIC_KEY" --to-public-key "$BRIDGE_PUBLIC_KEY" \
             --to-public-key "$OWNER_PUBLIC_KEY"
         $compose up -d bridge
-        echo "The bridge is waiting for the provider key. Run shard/enter-provider-key.sh in your own terminal."
+        # use-provider.sh names the helper for the provider it chose.
+        [ -n "$IF_SWITCHING_PROVIDER" ] ||
+            echo "The bridge is waiting for the provider key. Run shard/enter-provider-key.sh in your own terminal."
         exit 0 ;;
     iter)
         # iter sends its first request as soon as it starts. A request finalized

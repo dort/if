@@ -28,9 +28,8 @@
 # iter is not restarted by this script. OpenRouter and Novita offer the same
 # model under the same name, so between those two iter needs no restart and
 # repeats its failed request by itself. Singularity Compute offers a different
-# model (shard/providers.sh); when the running iter asks for another model name
-# than the chosen provider needs, this script says so and names the command
-# that restarts iter.
+# model (shard/providers.sh). While the running iter asks for another model
+# than the chosen provider needs, this script refuses and changes nothing.
 
 set -e
 cd "$(dirname "$0")"
@@ -49,6 +48,19 @@ url=$(provider_url "$1")
 
 model=$(provider_model "$1")
 
+# A change of model is not carried out by this script yet. iter reads LLM_MODEL only
+# when it starts, a request it has already signed keeps the old model name, and the
+# bridge sends as soon as it has a key. Changing provider and model together needs a
+# settled point with no request of the old model outstanding, the new iter started and
+# its model checked before the key is entered (Codex's review of 2026-12-31). Until
+# that sequence is written and tested, refuse before changing anything.
+running=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' rnode.iter 2>/dev/null | sed -n 's/^LLM_MODEL=//p')
+if [ "$running" != "$model" ]; then
+    echo "iter is running with the model ${running:-(could not be read; is iter running?)}; $1 needs $model." >&2
+    echo "Changing the model as well as the provider is not supported by this script yet. Nothing was changed." >&2
+    exit 1
+fi
+
 # local.yml takes PROVIDER_URL and LLM_MODEL from this shell's environment before
 # the .env file. A value exported earlier in this terminal would override the choice.
 unset PROVIDER_URL LLM_MODEL
@@ -64,7 +76,7 @@ chmod --reference="$env_file" "$new_file"
 mv "$new_file" "$env_file"
 trap - EXIT
 
-./up.sh bridge
+IF_SWITCHING_PROVIDER=1 ./up.sh bridge
 
 # What counts is what the running bridge was started with, not what the file says.
 running_url=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' rnode.bridge | sed -n 's/^--provider-url=//p')
@@ -74,13 +86,5 @@ if [ "$running_url" != "$url" ]; then
 fi
 echo
 echo "The running bridge calls: $running_url"
-echo "It is waiting for the $1 key. Ignore the line above that names enter-provider-key.sh; run:"
+echo "It is waiting for the $1 key. Run:"
 echo "    shard/enter-key-for.sh $1"
-
-# iter names the model in every request. It reads LLM_MODEL only when it starts.
-running=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' rnode.iter 2>/dev/null | sed -n 's/^LLM_MODEL=//p')
-if [ "$running" != "$model" ]; then
-    echo
-    echo "iter is running with the model name ${running:-(could not be read)}; $1 needs $model."
-    echo "After entering the key, restart iter so that it asks for $model:   shard/up.sh iter"
-fi
