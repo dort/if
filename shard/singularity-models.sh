@@ -4,7 +4,7 @@
 # Run this in your own terminal. It does not touch the bridge, iter or the
 # shard. It reads the key from the keyboard without showing it and passes it on
 # standard input to a container that is started for this one question, has no
-# connection to the shard, asks https://inference.asicloud.cudos.org/v1/models
+# connection to the shard, asks https://llm.a.singularitycompute.com/v1/models
 # and is removed when it has answered. The key is not written to any file, is
 # not placed in an environment variable or on a command line, and does not
 # appear in the shell history. Only what the provider says about its models is
@@ -29,7 +29,7 @@ printf '%s' "$key" | docker run --rm -i --read-only --cap-drop ALL --security-op
 import json, sys, urllib.error, urllib.request
 
 key = sys.stdin.read().strip()
-request = urllib.request.Request("https://inference.asicloud.cudos.org/v1/models",
+request = urllib.request.Request("https://llm.a.singularitycompute.com/v1/models",
                                  headers={"Authorization": "Bearer " + key})
 try:
     with urllib.request.urlopen(request, timeout=30) as reply:

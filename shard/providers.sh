@@ -8,10 +8,18 @@ provider_url() {
     case "$1" in
         openrouter)  echo https://openrouter.ai/api/v1/chat/completions ;;
         novita)      echo https://api.novita.ai/openai/v1/chat/completions ;;
-        # Singularity Compute (ASI:Cloud). Its documentation could not be read
-        # when this was written. https://inference.asicloud.cudos.org/v1/models
-        # answers 401 without a key, so the service is there; the path below is
-        # the usual one for this request format and is not yet confirmed by a call.
-        singularity) echo https://inference.asicloud.cudos.org/v1/chat/completions ;;
+        # Singularity Compute. Address and model names from its public catalog of
+        # inference models, as the owner read it on 2026-12-31.
+        singularity) echo https://llm.a.singularitycompute.com/v1/chat/completions ;;
+    esac
+}
+
+# provider_model NAME prints the model name iter asks for under that provider
+# (LLM_MODEL). OpenRouter and Novita both offer qwen/qwen4-35b-a3b. Singularity
+# Compute does not; its one Qwen model is qwen/qwen3.8-27b.
+provider_model() {
+    case "$1" in
+        openrouter|novita) echo qwen/qwen4-35b-a3b ;;
+        singularity)       echo qwen/qwen3.8-27b ;;
     esac
 }
