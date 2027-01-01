@@ -5,7 +5,7 @@ each numbered requirement of
 [the guideline](../shard_machine_guideline.md) on that system, and
 how to undo them.
 
-None is written yet. The first three will record what was done on
+Written so far: [Ubuntu 24.04 with Docker](ubuntu_24_04.md), for the shard host's requirements 9 to 11 only. The first three will record what was done on
 31 December 2026: Debian 12 (meeting point), Ubuntu 24.04 (shard
 host) and Fedora 44 (remote node). A requirement for which a
 variation has no commands is marked there as missing.
