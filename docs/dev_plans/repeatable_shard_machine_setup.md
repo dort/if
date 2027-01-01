@@ -474,6 +474,29 @@ The questions:
    - The ordinary configuration was restored again at 09:33 UTC:
      three validators healthy, ten finalized heights in the
      minute I watched, all three proposing.
+   - **A third trial at 12 seconds**, 1 January 2027, three
+     validators, idle from 10:00:44 to 10:30:44 UTC: 146 heights,
+     432 blocks (three at 142 of the heights), state store
+     +39.7 MB. `ModelSpendRouteAsked` then completed 25 of 25
+     batches in 24.8 minutes, replay passed, phlo within 1,050
+     of the first run. Ordinary configuration restored at
+     10:57 UTC.
+
+     | Idle test shard | 4.5 s (default) | 12 s | 30 s |
+     |---|---:|---:|---:|
+     | Heights an hour | 713 | 292 | 233 |
+     | Blocks at a height | about 2.76 | 2.96 | 1.50 |
+     | Blocks an hour | about 1,970 | 864 | 346 |
+     | State store a day | 3.18 GB | 1.91 GB | 0.50 GB |
+     | The scenario's 25 batches | 18.7 min | 24.8 min | 35.3 min |
+
+     **Growth follows the number of blocks, not of heights.** At
+     12 seconds all three validators still propose at nearly
+     every height, so heights fall to two fifths and growth only
+     to three fifths. At 30 seconds they mostly stop proposing at
+     the same height. The 12-second column is a half hour
+     doubled; the default's blocks at a height are from a sample
+     outside its hour.
    - **What the trials do not show.** One value, short intervals,
      an idle shard, and one scenario through one queue with all
      validators up. They do not show work with a validator down,
