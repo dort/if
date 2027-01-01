@@ -1,0 +1,47 @@
+# Applied on top of upstream's shard.yml by shard/rehearsal/up.sh. It keeps
+# the rehearsal chain apart from every other shard on the machine: its own
+# Docker network, container names and host ports on the loopback address only.
+# The nodes' container names come from the *_HOST variables that up.sh sets.
+# Every node reads conf/rehearsal.conf, which up.sh writes.
+services:
+  boot:
+    ports: !reset []
+    volumes:
+      - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+  validator1:
+    ports: !reset []
+    volumes:
+      - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+  validator2:
+    ports: !reset []
+    volumes:
+      - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+  validator3:
+    ports: !reset []
+    volumes:
+      - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+  deploy-queue1:
+    container_name: rehearsal.deploy-queue1
+    ports: !override
+      - "127.0.0.1:42411:40401"
+      - "127.0.0.1:42413:40403"
+  deploy-queue2:
+    container_name: rehearsal.deploy-queue2
+    ports: !override
+      - "127.0.0.1:42421:40401"
+      - "127.0.0.1:42423:40403"
+  deploy-queue3:
+    container_name: rehearsal.deploy-queue3
+    ports: !override
+      - "127.0.0.1:42431:40401"
+      - "127.0.0.1:42433:40403"
+  readonly:
+    ports: !override
+      - "127.0.0.1:42451:40401"
+      - "127.0.0.1:42453:40403"
+    volumes:
+      - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+
+networks:
+  f1r3fly:
+    name: if-rehearsal
