@@ -4,8 +4,14 @@ Reads the resolved Compose document (`docker compose config --format json`) on
 standard input. Prints nothing about the configuration. Exits non-zero with one
 line naming what is wrong.
 
-The check follows Codex's review of the first version, which compared only the
-name of one network: a service given a second network passed it.
+With --running it reads `docker inspect` output for the project's containers
+instead, after a start, and refuses unless every expected service is there
+once, running, and attached to the chain's network alone.
+
+Both checks follow Codex's reviews. The first version compared only the name
+of one network, so a service given a second network passed it. The first
+check after a start looped over whatever a listing returned, so an empty or
+failed listing read as nothing being wrong.
 """
 import json
 import sys
@@ -44,7 +50,45 @@ def problem_in_text(text):
     return problem(spec)
 
 
+def running_problem(containers):
+    """The same for what `docker inspect` reports of the project's containers after a start.
+
+    Every expected service must be there once, running, attached to the chain's network alone.
+    A listing that is empty or short is a problem: it must not read as nothing being wrong."""
+    seen = {}
+    for container in containers:
+        service = container.get("Config", {}).get("Labels", {}).get("com.docker.compose.service")
+        if service in seen:
+            return f"service {service} has more than one container"
+        seen[service] = container
+    missing = sorted(SERVICES - set(seen))
+    if missing:
+        return "missing from the running containers: " + ", ".join(missing)
+    for name in sorted(SERVICES):
+        container = seen[name]
+        if not container.get("State", {}).get("Running"):
+            return f"the container of {name} is not running"
+        if set(container.get("NetworkSettings", {}).get("Networks") or {}) != {PROJECT}:
+            return f"the container of {name} is not attached to {PROJECT} alone"
+    return None
+
+
+def running_problem_in_text(text):
+    try:
+        containers = json.loads(text)
+    except ValueError:
+        containers = None
+    if not isinstance(containers, list):
+        return "no listing of the running containers was read"
+    return running_problem(containers)
+
+
 if __name__ == "__main__":
-    found = problem_in_text(sys.stdin.read())
-    if found:
-        sys.exit(found + ". Not started.")
+    if sys.argv[1:] == ["--running"]:
+        found = running_problem_in_text(sys.stdin.read())
+        if found:
+            sys.exit(found + ". Stop the chain with: shard/rehearsal/up.sh down")
+    else:
+        found = problem_in_text(sys.stdin.read())
+        if found:
+            sys.exit(found + ". Not started.")

@@ -88,5 +88,46 @@ class RehearsalConfigTests(unittest.TestCase):
         self.assertIsNone(self.problem(spec))
 
 
+def inspected(names=SERVICES, networks=("if-rehearsal",), running=True):
+    return [{"Name": "/rehearsal." + name, "State": {"Running": running},
+             "Config": {"Labels": {"com.docker.compose.service": name}},
+             "NetworkSettings": {"Networks": {n: {} for n in networks}}} for name in names]
+
+
+class RehearsalRunningTests(unittest.TestCase):
+    """What `docker inspect` reports for the started containers."""
+    def setUp(self):
+        self.problem = load().running_problem
+
+    def test_all_eight_on_the_one_network_are_accepted(self):
+        self.assertIsNone(self.problem(inspected()))
+
+    def test_a_second_network_on_one_container_is_refused(self):
+        containers = inspected()
+        containers[4]["NetworkSettings"]["Networks"]["f1t3r-test"] = {}
+        self.assertIn("readonly", self.problem(containers))
+
+    def test_a_missing_service_is_refused(self):
+        self.assertIn("readonly", self.problem(inspected([n for n in SERVICES if n != "readonly"])))
+
+    def test_an_empty_listing_is_refused(self):
+        self.assertIn("missing", self.problem([]))
+
+    def test_a_container_that_is_not_running_is_refused(self):
+        containers = inspected()
+        containers[2]["State"]["Running"] = False
+        self.assertIn("validator2", self.problem(containers))
+
+    def test_a_container_on_no_network_is_refused(self):
+        self.assertIn("boot", self.problem(inspected(networks=())))
+
+    def test_two_containers_for_one_service_are_refused(self):
+        self.assertIn("validator1", self.problem(inspected() + inspected(["validator1"])))
+
+    def test_text_that_is_not_a_listing_is_refused_with_a_sentence(self):
+        for text in ("", "{}", "not json"):
+            self.assertIn("no listing", load().running_problem_in_text(text))
+
+
 if __name__ == "__main__":
     unittest.main()

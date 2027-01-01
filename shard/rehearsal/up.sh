@@ -97,10 +97,10 @@ while missing=$(not_ready) && [ -n "$missing" ]; do
     sleep 5
     waited=$((waited + 5))
 done
-# After it has started: what each container is actually attached to.
-for name in $(docker ps --filter label=com.docker.compose.project=if-rehearsal --format '{{.Names}}'); do
-    attached=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$name")
-    [ "$attached" = "if-rehearsal " ] ||
-        { echo "$name is attached to: $attached. Stop it with: $0 down" >&2; exit 1; }
-done
+# After it has started: every expected service once, running, and attached to
+# the chain's network alone. A listing that fails or comes back short stops here.
+ids=$(docker ps -aq --filter label=com.docker.compose.project=if-rehearsal) ||
+    { echo "could not list the chain's containers" >&2; exit 1; }
+[ -n "$ids" ] || { echo "no container of the chain was listed" >&2; exit 1; }
+docker inspect $ids | python3 ../../check_config.py --running
 echo "The rehearsal chain is ready, and every container of it is on the network if-rehearsal alone."
