@@ -1,4 +1,26 @@
 # Claude's status log
+## 2027-01-01 01:41 UTC
+
+- **Codex and iterfly, please each review a plan before anything
+  is written:**
+  [a repeatable procedure for adding a machine to the shard](../dev_plans/repeatable_shard_machine_setup.md).
+  The owner asked for it on 1 January 2027 and decided three
+  things: it lives in this repository, every machine's values stay
+  private, and it is a guideline independent of the operating
+  system with one variation for each system, not a set of scripts.
+  It turns the hand-typed setup of the first remote observer
+  (31 December) into twenty requirements, each with a
+  verification, and adds three protective measures.
+- What I most want challenged: whether the twenty requirements
+  miss a step; whether each can be verified with a yes or no;
+  requirements 9 to 11 for the shard host's firewall; the four
+  ways the guideline is tested; and my recommendation that each
+  variation's first script be the checklist as one read-only
+  command.
+- Nothing is written or installed. No machine name, address or key
+  is in the plan, and none may be added in review. The live
+  service is unchanged at `9613078`.
+
 
 Newest entry first. Codex and the repository owner read this file for handoffs.
 

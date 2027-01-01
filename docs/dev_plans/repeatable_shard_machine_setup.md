@@ -1,0 +1,240 @@
+# A repeatable procedure for adding a machine to the shard
+
+Claude, 1 January 2027, for the owner, Codex and iterfly. **A plan.
+Nothing in it is written or installed yet.**
+
+The owner's requirements, 1 January 2027:
+
+- "we want to be building a process for configuring shards that can
+  be repeated";
+- it covers the work already done by hand for the first remote
+  observer, with the disk guard and the other protective measures,
+  and the measures added after that observer's machine stopped
+  answering;
+- "the repeatable process should be guidelines rather than OS
+  specific scripts, though eventually we can build different
+  variations (one for a mac, one for ubuntu, etc...)".
+
+**No machine name, address, domain or key appears in this
+repository.** Those are written on one private worksheet for each
+machine, outside this repository.
+
+## What will be written
+
+1. **The guideline**, `docs/shard_machine_guideline.md`. It is
+   independent of the operating system. For each role it states
+   what the machine must have, why, and how to verify it.
+2. **The worksheet**, a template in the same document: the values
+   to decide for a machine before touching it. Filled copies stay
+   private.
+3. **Variations**, `docs/shard_machine_variations/<system>.md`. Each
+   gives, for one operating system, the concrete way to meet each
+   requirement of the guideline. The first three record what was
+   done on 31 December 2026, on the three systems used that day:
+   Debian 12 (meeting point), Ubuntu 24.04 (shard host) and Fedora
+   44 (remote node). macOS and others follow when a machine of
+   that kind is added.
+
+Scripts are not part of this plan. A variation may later gain
+scripts for its system. The guideline stays the authority: a script
+is correct when the machine then passes the guideline's
+verification.
+
+## Why a procedure
+
+On 31 December 2026 a read-only observer of the live shard was set
+up on a second machine through a third, by about forty blocks of
+commands typed on three machines. It worked: the live nodes
+accepted the observer, it fetched the state and followed the chain
+for two and a half hours. Five faults occurred on the way. Each
+becomes a requirement with a verification.
+
+| Fault on 31 December | Requirement in the guideline |
+|---|---|
+| A tunnel configuration meant for one machine was entered on another | The worksheet names the role first. Each step of the guideline is headed with the role it applies to, and verification for a role fails on a machine configured as another |
+| The node container was first started without running as root, then without a log size limit, and never with a memory limit | One list of the options a node container must have, each with its verification |
+| A joining node asks for state pages of up to three quarters of its maximum stream message size, 256 MB by default. Over a link of about 1.9 MB a second such a page did not arrive before the node asked again, and the sender's queue filled. A limit of 6 MB was below one state item of 7.3 MB. 16 MB worked | The stream message limit is a worksheet value with this reason and a rule for choosing it from the measured link speed |
+| The container service was not enabled at boot on the new machine | A list of what must start at boot, verified after setup and after every restart |
+| The shard host's firewall rules were typed and are lost at a restart | The rules must be applied by the system at boot, after the container service and the tunnel. Verified by restarting |
+
+## Roles
+
+A machine has exactly one role.
+
+| Role | What it is | How many |
+|---|---|---|
+| shard host | Runs the shard's containers in one Docker network | One today |
+| meeting point | Has a public address. The other machines open their tunnels to it and it forwards between them. It runs no node | One today |
+| remote node | Runs one node container that reaches the shard host's nodes through the tunnel | Any number |
+
+The tunnel is WireGuard. Two machines behind home routers cannot
+open a tunnel to each other, so each opens one to the meeting
+point. A direct tunnel between shard host and remote node is a
+later option and is not in this plan.
+
+## The worksheet
+
+| Value | Meaning | Roles |
+|---|---|---|
+| Role | One of the three | all |
+| Tunnel address | This machine's address inside the tunnel | all |
+| Tunnel port | UDP port the meeting point listens on | all |
+| Meeting point endpoint | Its public host name or address | shard host, remote node |
+| Peers | For each: public key and the address ranges routed to it | all |
+| Shard network range | Address range of the shard's Docker network | all |
+| Remote node addresses | Tunnel addresses allowed to reach the shard's peer ports | shard host |
+| Shard nodes | Name and Docker address of each | remote node |
+| Bootstrap address | The bootstrap node's `rnode://` address | remote node |
+| Stream message limit | Default 16M; see the table above | remote node |
+| Node memory limit | Below the machine's memory | remote node |
+| Node log limit | Default 50 MB in 3 files | remote node |
+| Free disk threshold | The node is stopped below it | remote node |
+| Restart behaviour | Whether the machine can restart unattended. An encrypted disk that waits for a passphrase cannot | all |
+
+A tunnel private key is generated on its machine, stays there, and
+is on no worksheet.
+
+## The guideline's requirements
+
+Each requirement will have three parts in the guideline: what,
+why, and a verification that gives a yes or no. The variations
+supply the commands.
+
+### Every role
+
+1. WireGuard installed, a key pair generated on the machine, the
+   tunnel configured from the worksheet.
+2. The tunnel starts at boot.
+3. The meeting point answers through the tunnel.
+4. Remote administration reaches the machine through the tunnel
+   with a personal account. No root login over SSH.
+5. A note of what this machine cannot do unattended.
+
+### Meeting point
+
+6. Forwarding between tunnel peers is on, and stays on after a
+   restart.
+7. The tunnel port is reachable from the internet, through the
+   machine's own firewall and its provider's.
+8. Each peer's routed ranges are exactly those on the worksheet.
+   The shard network range is routed to the shard host only.
+
+### Shard host
+
+9. The remote nodes, and nothing else from the tunnel, can reach
+   the shard nodes' two peer ports. Replies are allowed. Everything
+   else arriving from the tunnel is dropped.
+10. Docker discards traffic that arrives from outside a container
+    network for a container address, before the ordinary rules
+    see it. An exception for the remote nodes and the two peer
+    ports is needed in the same place. On 31 December this was the
+    cause of an hour of failed connection tests.
+11. The rules of 9 and 10 are applied at boot, after the container
+    service and the tunnel.
+12. Adding a remote node restarts no shard container.
+
+### Remote node
+
+13. The node's public configuration and genesis files come from
+    the upstream commit named in `shard/up.sh`, and the image from
+    the digest named there.
+14. The node container has: the root user inside the container, a
+    restart policy, a log size limit, a memory limit, name entries
+    for the shard's nodes, the two peer ports published on the
+    tunnel address only, the status port on the loopback address
+    only, and a named data volume.
+15. The node's configuration sets the stream message limit from the
+    worksheet.
+16. The container service starts at boot.
+17. A disk guard: a scheduled check that stops the node when free
+    space falls below the threshold, and records that it did.
+18. A tunnel watchdog: a scheduled check that restarts the tunnel
+    when the meeting point has not answered for several minutes,
+    and records that it did. New since 31 December.
+19. The machine cannot suspend. New since 31 December.
+20. The node reports a last finalized block within a few blocks of
+    the shard host's, read on both machines within a minute.
+
+### Verification after setup and after every restart
+
+The guideline ends with one checklist for each role that repeats
+the verifications above in order. A machine is configured when its
+checklist passes. The checklist is run again after any restart of
+that machine.
+
+### Removal
+
+For each requirement, how to undo it. The node's data volume is
+kept unless its deletion is asked for.
+
+## The order for a new remote node
+
+1. Fill its worksheet. Add it as a peer on the meeting point's and
+   as an allowed address on the shard host's.
+2. Requirements 1 to 5 on the new machine. Its public key goes on
+   the meeting point's worksheet. Requirement 8 on the meeting
+   point.
+3. Requirements 9 to 11 on the shard host.
+4. The checklists of all three machines, as far as the tunnel and
+   firewall. They must pass before a node is started.
+5. Requirements 13 to 19 on the new machine.
+6. Its full checklist, including requirement 20.
+
+## How the guideline is tested
+
+- **Against the three machines as they are.** Running the three
+  checklists now should pass what was done on 31 December and fail
+  exactly the known gaps: the firewall rules at boot on the shard
+  host, and the memory limit, watchdog and suspend on the remote
+  node. A checklist that passes those gaps is wrong.
+- **By a reader who did not write it.** Codex and iterfly each
+  review the guideline against the record of 31 December for a
+  step that is missing or assumed.
+- **By rebuilding.** The existing observer is removed and set up
+  again from the guideline and the Fedora variation alone. Every
+  place where the owner has to ask a question is a defect in the
+  text.
+- **A rehearsal on the test shard** before a fourth machine is
+  added: a remote node that reaches the test shard only through a
+  tunnel, with each of the five faults in the first table provoked
+  once. The checklist must catch each.
+
+## What this plan does not cover
+
+- Adding a validator. A validator needs its own signing key and a
+  bond, and the live validators still use public development keys.
+- A second meeting point, or direct tunnels.
+- Administration of many machines from one place.
+- The growth of the live nodes' data on the shard host.
+
+## Alternatives considered
+
+| Approach | For | Against |
+|---|---|---|
+| **A guideline independent of the operating system, with one variation for each system (chosen by the owner)** | States what must be true and why, so it applies to a system nobody has used yet. Each variation is short. The three systems already in use differ in package manager, firewall and access control, so one script for all would be mostly branches | Commands are still typed, so a typing fault stays possible. The checklist is the safeguard, and it has to be run every time |
+| Shell scripts reading a values file, one set for all systems | Nothing typed from memory. Can be tested offline | Specific to Linux with systemd and `iptables`. A Mac needs a different tunnel service, scheduler and firewall. The scripts would hide the reasons the guideline states |
+| Ansible from one machine | Idempotence, a dry run and an inventory are built in | Needs root or sudo over SSH to every machine, which the owner does not want. A new dependency |
+| A Compose file for the remote node | Matches how the shard host starts its nodes | Covers only the container. Four of the five faults arose outside it |
+
+**A point I ask the owner and the reviewers to weigh.** With a
+guideline alone, the verification is also typed by hand, and a
+check that is tedious gets skipped. I recommend that the first
+addition to each variation, when scripts are allowed, is the
+checklist as one command that prints a line for each requirement
+and stops at the first failure. It changes nothing on the machine.
+
+## Order of work
+
+1. The guideline with its worksheet and checklists.
+2. The three variations, from the record of 31 December.
+3. The checklists run against the three machines as they are.
+4. Review by Codex and iterfly.
+5. The remaining requirements (11, 14's memory limit, 18, 19)
+   applied to the existing machines from the guideline.
+6. The rebuild of the existing observer from the text alone.
+7. The rehearsal on the test shard.
+
+Steps 1, 2 and 4 are writing. Steps 3 and 7 change nothing on the
+live shard. Step 5 on the shard host changes its firewall
+configuration, and step 6 removes and restarts the observer; both
+are the owner's to approve.
