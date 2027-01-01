@@ -458,11 +458,27 @@ The questions:
      spanned 140 heights against 188.
    - The ordinary configuration was restored on the test shard at
      08:08 UTC and the three validators are healthy.
-   - **What the trial does not show.** One hour, one value, an
-     idle shard, and one scenario through one queue. It does not
-     show how finality behaves when a validator is down, how a
-     race between two clients behaves, or what value suits the
-     live shard. Work finished in about twice the time, which
+   - **One validator stopped, same setting.** Second trial,
+     1 January 2027: the three test validators on 30 seconds from
+     08:57 UTC, `test.validator3` stopped at 09:01:29, read again
+     at 09:31:29. The observer's finalized height went from
+     35,465 to 35,524: 59 heights in 30 minutes, one about every
+     30 seconds, with two blocks at 57 of them. The state store
+     on `test.validator1` grew by 10.3 MB, which is 0.49 GB a
+     day. So two of three validators kept finalizing under the
+     slow setting, as Codex derived from the source for equal
+     weights and a threshold of 0.1. Started again at 09:31:41,
+     validator3 was healthy and proposing within two minutes. No
+     deploy was submitted in this trial, so it shows idle
+     finality with two validators, not work.
+   - The ordinary configuration was restored again at 09:33 UTC:
+     three validators healthy, ten finalized heights in the
+     minute I watched, all three proposing.
+   - **What the trials do not show.** One value, short intervals,
+     an idle shard, and one scenario through one queue with all
+     validators up. They do not show work with a validator down,
+     a race between two clients, a validator stopped for hours,
+     or what value suits the live shard. Work finished in about twice the time, which
      for iterfly would mean each recorded request and response
      settles more slowly. Changing the live shard's setting
      restarts its three validators and is the owner's decision.
