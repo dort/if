@@ -114,7 +114,7 @@ Fill one for each machine before touching it. Keep it private.
 | Operating system | Which variation applies | all |
 | Tunnel address | This machine's address inside the tunnel | all |
 | Tunnel port | UDP port the meeting point listens on | all |
-| Meeting point endpoint | Its public host name or address | shard host, remote node |
+| Meeting point endpoint | Its public host name or address, **and which address family the tunnel is to use** (IPv4 or IPv6). WireGuard resolves a host name once, when the tunnel starts, and keeps that one address | shard host, remote node |
 | Peers | For each: public key and the address ranges routed to it | all |
 | Shard network range | Address range of the shard's container network | all |
 | Permitted destinations | Each shard node's name and container address, and the two peer ports | shard host, remote node |
@@ -270,7 +270,12 @@ space is still low. How the node is started again is written down.
 **18. A tunnel watchdog.** A scheduled check that restarts the
 tunnel after a stated number of consecutive failures to reach the
 meeting point, resets its count on a success, and records each
-restart. Verify: the schedule is active. On the rehearsal shard:
+restart. Why: on 31 December 2026 a remote node's tunnel stopped
+within two minutes of an address lease being renewed on its
+network, and stayed down for fifteen hours while the machine, its
+network and its node all reported themselves healthy. The tunnel
+had resolved the meeting point's name to one address when it
+started and kept using it. A restart resolves the name again. Verify: the schedule is active. On the rehearsal shard:
 the tunnel stopped by hand comes back without help and the record
 is written. An active schedule alone shows neither.
 
@@ -358,10 +363,11 @@ first.
 | Date | What was added or changed | What was observed | System |
 |---|---|---|---|
 | 2027-01-01 | First version: requirements 1 to 17 and 20 from the setup of 31 December 2026 | Forty blocks of hand-typed commands; five faults | Debian 12, Ubuntu 24.04, Fedora 44 |
-| 2027-01-01 | Requirements 18 and 19; the memory limit in 14; requirement 5 | The first remote node's machine stopped answering after two and a half hours; cause not yet established | Fedora 44 |
+| 2027-01-01 | Requirements 18 and 19; the memory limit in 14; requirement 5 | The first remote node's machine stopped answering after two and a half hours; cause not established at the time (see the later row on the address family) | Fedora 44 |
 | 2027-01-01 | Order of steps: 8 before 3 and 4; step 0 for requirement 12 | Review by Codex: a correct new machine would have stopped at 3 | none |
 | 2027-01-01 | Requirement 20 checks the lower sampled block on the other machine | Review by Codex: 121 synthetic diverging histories passed the earlier wording | none |
 | 2027-01-01 | Requirement 13 records the retention settings in effect | The remote node ran with block collection on, the shard's nodes with it off | Fedora 44, Ubuntu 24.04 |
 | 2027-01-01 | "What can fail": roles of nodes and what removes each single point | The owner asked how to keep the shard reachable when one observer is off-line | none |
+| 2027-01-01 | The worksheet records the endpoint's address family; requirement 18 has its reason | The first remote node's machine never restarted: its tunnel stopped at an address lease and did not recover. Confirmation of the exact cause is pending | Fedora 44 |
 | 2027-01-01 | A second start address must hold the chain from its first block | On the test shard a join through a node that had itself joined late failed after the download | none |
 | 2027-01-01 | A shard host is any machine running validators and there can be several; the agent's machine as a separate point of failure; the open question of a replacement agent | The owner pointed out that the text read as if a shard had one host, and asked for a backup of the agent | none |
