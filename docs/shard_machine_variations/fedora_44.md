@@ -19,9 +19,11 @@ node; the watchdog restoring a tunnel.
 
 The guard and watchdog scripts below are a second version,
 corrected after Codex's review. The machine they were written
-from had the first version replaced by this one on 1 January
-2027; both ran once through systemd and exited zero, with ample
-free space and the tunnel up. Neither has yet been seen to act.
+from runs the second version of each since 1 January 2027; both
+ran once through systemd and exited zero, with ample free space
+and the tunnel up. **The guard below is a third version that is
+not yet on that machine.** Neither script has yet been seen to
+act.
 
 Each file is written one `echo` to a line. A terminal that indents
 pasted text breaks a here-document's end marker, and a pasted line
@@ -156,15 +158,17 @@ Docker was installed and not enabled at boot on this machine.
 ```sh
 g=/usr/local/sbin/observer-disk-guard
 echo '#!/bin/sh' > $g
-echo 'avail=$(df --output=avail -B1 / | tail -1 | tr -dc 0-9)' >> $g
-echo '[ -n "$avail" ] || { logger -t observer-disk-guard "could not read free space"; exit 2; }' >> $g
+echo 'out=$(df --output=avail -B1 /) || { logger -t observer-disk-guard "could not read free space"; exit 2; }' >> $g
+echo 'avail=$(echo "$out" | tail -1 | tr -d " ")' >> $g
+echo 'case "$avail" in ""|-|*[!0-9-]*) logger -t observer-disk-guard "could not read free space"; exit 2;; esac' >> $g
 echo '[ "$avail" -ge FREE_DISK_THRESHOLD_BYTES ] && exit 0' >> $g
-echo 'docker info >/dev/null 2>&1 || { logger -t observer-disk-guard "docker does not answer"; exit 3; }' >> $g
-echo '[ "$(docker inspect -f "{{.State.Running}}" observer.f 2>/dev/null)" = true ] || exit 0' >> $g
+echo 'names=$(docker ps --filter name=observer.f --format "{{.Names}}")' >> $g
+echo '[ $? -eq 0 ] || { logger -t observer-disk-guard "docker does not answer"; exit 3; }' >> $g
+echo 'echo "$names" | grep -qx "observer[.]f" || exit 0' >> $g
 echo 'docker stop observer.f >/dev/null' >> $g
-echo 'if [ "$(docker inspect -f "{{.State.Running}}" observer.f)" = false ]' >> $g
-echo 'then logger -t observer-disk-guard "stopped observer.f at $avail bytes free"' >> $g
-echo 'else logger -t observer-disk-guard "FAILED to stop observer.f at $avail bytes free"; exit 4; fi' >> $g
+echo 'state=$(docker inspect -f "{{.State.Running}}" observer.f)' >> $g
+echo 'if [ "$state" = false ]; then logger -t observer-disk-guard "stopped observer.f at $avail bytes free"; exit 0; fi' >> $g
+echo 'logger -t observer-disk-guard "FAILED to stop observer.f at $avail bytes free"; exit 4' >> $g
 chmod 755 $g
 s=/etc/systemd/system/observer-disk-guard.service
 t=/etc/systemd/system/observer-disk-guard.timer
@@ -191,9 +195,22 @@ in bytes: `df -BG` rounds up, so 9.5 GiB free would read as 10
 and pass a 10 GiB threshold. Equal counts as enough. The
 container is matched by its exact name and the stop is confirmed
 from the container's own state. The filesystem is `/`, which
-holds Docker's volumes here. The first version of this script,
-which is what ran on the machine on 31 December and 1 January,
-had all three faults; Codex found them by simulation. **Not yet shown**: the guard stopping the node
+holds Docker's volumes here. This is the third version. Codex found by
+simulation that the first rounded space up, logged a stop that
+had failed and took a failed listing for absence, and that the
+second took a failed first inspection for absence and turned a
+negative free-space figure into a positive one. The third reads
+`df`'s exit status and keeps the sign, lists running containers
+and looks for the exact name on a line of its own, and confirms
+the stop. Run against simulated `df`, `docker` and `logger` it
+gave the intended exit code and stop in fourteen cases: above,
+equal and one byte under the threshold; a stop that fails; a
+stop that reports success with the container still running; a
+failed inspection after the stop; a failed listing; nothing
+running; only a similarly named container; two names including
+the target; negative free space; `df` failing, printing a dash
+and printing nothing. The simulation does not exercise Docker,
+systemd or SELinux. **Not yet shown**: the guard stopping the node
 below the threshold, and the node staying stopped across a
 restart of Docker while space is low (`--restart unless-stopped`
 keeps a stopped container stopped).

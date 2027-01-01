@@ -497,6 +497,26 @@ The questions:
      the same height. The 12-second column is a half hour
      doubled; the default's blocks at a height are from a sample
      outside its hour.
+   - **Trials asked for by the owner on a chain reset at 14:59
+     UTC on 1 January 2027.** These figures are from a chain a
+     few hundred blocks long and are not comparable in size with
+     the rows above, which are from a chain of 35,000 blocks.
+     - Default interval, seven minutes after the reset: 65
+       heights, about 18 KB of state a height. Codex's reading:
+       each epoch change (every ten heights here) leaves nine
+       private persistent contracts, and rewriting a value costs
+       more in a fuller tree, so a block can cost more as the
+       chain ages. Not yet separated by measurement.
+     - **All three validators at 600 seconds**, 15:08 to 16:01:
+       three marker deploys, each included in the next block at
+       once and each **finalized after 604 seconds**. In 50
+       minutes the finalized height rose by 19 and the state
+       tree's file by 336 KB. So every deploy waits one interval
+       for finality when all validators share a long interval.
+     - **Mixed: one validator at the default, one at 30 seconds,
+       one at 300 seconds**, from 16:01. The first marker
+       finalized in 40 seconds, as at the default. The idle
+       measurement is in progress.
    - **What the trials do not show.** One value, short intervals,
      an idle shard, and one scenario through one queue with all
      validators up. They do not show work with a validator down,
