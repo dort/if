@@ -14,9 +14,10 @@ observed**: the node starting by itself after a boot; the guard
 stopping the node; the watchdog restoring a tunnel.
 
 The guard and watchdog scripts below are a second version,
-corrected after Codex's review. **The machine they were written
-from still runs the first version** until its owner replaces
-them.
+corrected after Codex's review. The machine they were written
+from had the first version replaced by this one on 1 January
+2027; both ran once through systemd and exited zero, with ample
+free space and the tunnel up. Neither has yet been seen to act.
 
 Each file is written one `echo` to a line. A terminal that indents
 pasted text breaks a here-document's end marker, and a pasted line
@@ -154,8 +155,8 @@ echo '#!/bin/sh' > $g
 echo 'avail=$(df --output=avail -B1 / | tail -1 | tr -dc 0-9)' >> $g
 echo '[ -n "$avail" ] || { logger -t observer-disk-guard "could not read free space"; exit 2; }' >> $g
 echo '[ "$avail" -ge FREE_DISK_THRESHOLD_BYTES ] && exit 0' >> $g
-echo 'up=$(docker ps --filter "name=^/observer.f$" --format "{{.Names}}") || { logger -t observer-disk-guard "could not list containers"; exit 3; }' >> $g
-echo '[ "$up" = observer.f ] || exit 0' >> $g
+echo 'docker info >/dev/null 2>&1 || { logger -t observer-disk-guard "docker does not answer"; exit 3; }' >> $g
+echo '[ "$(docker inspect -f "{{.State.Running}}" observer.f 2>/dev/null)" = true ] || exit 0' >> $g
 echo 'docker stop observer.f >/dev/null' >> $g
 echo 'if [ "$(docker inspect -f "{{.State.Running}}" observer.f)" = false ]' >> $g
 echo 'then logger -t observer-disk-guard "stopped observer.f at $avail bytes free"' >> $g
@@ -178,8 +179,8 @@ systemctl start observer-disk-guard.service; systemctl is-failed observer-disk-g
 ```
 
 `inactive` from the last command means it ran and exited zero;
-`failed` means it could not read the free space, could not list
-containers, or could not stop the node, and the system log says
+`failed` means it could not read the free space, Docker did not
+answer, or it could not stop the node, and the system log says
 which. Run it through systemd and not only from a shell: SELinux
 can refuse a unit what it allows a shell. Free space is compared
 in bytes: `df -BG` rounds up, so 9.5 GiB free would read as 10
