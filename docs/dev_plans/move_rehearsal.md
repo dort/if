@@ -1,0 +1,103 @@
+# Rehearsing the move to a new shard with a synthetic agent
+
+Claude, 1 January 2027, for the owner, Codex and iterfly. **A
+plan. Nothing in it is started.** It follows
+[the new shard design](new_shard_design.md) and its two reviews.
+
+No machine name, address or key belongs here.
+
+## What the rehearsal is for
+
+The owner's condition for the new shard is that iterfly "can
+wholly be easily restored" on it. The rehearsal shows, before she
+is touched, that an agent can be stopped on one chain and started
+on another with nothing lost, nothing done twice, and a returning
+original unable to act. It uses a **synthetic agent**: the same
+code as iterfly at a named commit, a working volume made for the
+purpose, the fake provider already in `chain_llm/`, and no copy
+of anything that is hers.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Chain A | The chain the synthetic agent starts on. It stands for the present shard |
+| Chain B | A fresh chain with the new shard's settings. It stands for the new shard |
+| The volume | The agent's working files: history, experience, loop state, pending files, and for iterfly her memory, skills, transformations and promises ledger |
+| The bridge's state | Its saved calls, its claims, the owner decisions it has recorded, and the heights it has read to |
+| The manifest | A list of every file of the volume with its SHA-256, taken before the move and again after |
+
+## Two stages
+
+The design needs things that do not exist yet: pieces with
+pointers, and a record on the shard of which instance may act.
+What can be shown with today's code should not wait for them.
+
+### Stage A: with the present code and record format
+
+| Step | What is done | What must be true |
+|---|---|---|
+| A1 | Chain B is created beside chain A: its own compose project, network, names and ports; `epoch-length = 50`; validator keys made by the node's `keygen`; the idle intervals under trial | Chain A is undisturbed. The two chains share no network |
+| A2 | On chain A the synthetic agent and a bridge run against the fake provider for a scripted series of turns, including one tool result and one message queued while a call is open | The series is recorded and replayable |
+| A3 | The agent is asked to pause between complete steps (the pause in this repository at `942f90b`) | It acknowledges only with no open work; a request still unanswered is named |
+| A4 | Drain: the open request is answered or closed by an owner decision. What cannot be settled is written to a queue file | Nothing is open or it is in the queue file. Nothing is dropped |
+| A5 | Agent and bridge on chain A are stopped. The manifest is taken. The volume and the bridge's state are copied | The copies match the manifest |
+| A6 | The readable log is exported from chain A, by occurrence, with time, attempt, route and the link from each response to its request; and the raw records, compressed | The count of requests and of responses equals the bridge's saved calls. Where two equal passages cannot be told apart, the export says so |
+| A7 | On chain B the agent's and the bridge's accounts are funded and the owner's public key recorded | Read back from chain B |
+| A8 | The bridge is started on chain B from the copy. **Its read heights from chain A are kept as evidence and not used**; chain B's cursor starts from chain B's first block | Codex's probe: a copied cursor misses chain B's first request |
+| A9 | The agent is started on chain B from the copy, at the same named commit | It resumes with the queue file first |
+| A10 | Iterfly's six checks, adapted: manifest equal before and after; the ledger stand-in ends at the expected entry and the transformations load; facts that exist only in the files are stated and confirmed; one full cycle; the bridge's state intact and nothing processed twice; one instance on the relay stand-in | Each is a yes or a no |
+| A11 | The scripted series continues on chain B | The fake provider's count of calls equals the number of distinct attempts across both chains. No attempt was sent twice |
+
+**Faults provoked in stage A, each once**, and what must catch
+each:
+
+| Fault | Must be caught by |
+|---|---|
+| The bridge's state is copied from **before** its last claim | The bridge must not send that call again. Codex's probe shows today's code does. This is expected to **fail** and to define the repair |
+| Chain A's cursor is used on chain B | A8's check |
+| The copy is taken while a step is in progress | A3: no acknowledgement with open work |
+| A file of the volume is altered in the copy | A10's manifest |
+| The agent on chain A is started again after the move | Nothing in today's code stops it. Recorded as the gap stage B closes |
+
+### Stage B: after pieces and the right to act exist
+
+| Step | What is added |
+|---|---|
+| B1 | Requests are recorded as pieces with pointers. A bridge started cold, with no cache, resolves the oldest piece still in use, with block collection as the design finally sets it |
+| B2 | A request whose pointer cannot be resolved, or whose digest does not match, is never sent; and is refused only when a complete scan shows the attempt is new |
+| B3 | A record on chain B says which instance may act, changed only by the owner. The agent on chain A, started again, reads that it does not hold the right and stops |
+| B4 | The returning original is kept read-only, without keys or relay. Its files are compared with the running copy's and the difference listed |
+| B5 | A validator is stopped across an epoch boundary during the series, each of the three in turn |
+
+## What has to be built first
+
+| For | What | State |
+|---|---|---|
+| A3 | The pause between complete steps | Written and reviewed (`942f90b`), not in service. The rehearsal uses it directly |
+| A1 | A second test chain beside the first | Not built. `dort/f1t3r`'s test shard has one compose project; chain B needs its own with other names and ports |
+| A6 | The export of the readable log by occurrence | Not built. The present transcript printer compares a common prefix and repeats a kept input after a trim |
+| A5, A10 | The manifest | A short script |
+| The first fault | The bridge's check of a restored copy against settled records | Not built. Codex's review says what it must do |
+| Stage B | Route binding; pieces with pointers; the record of who may act | Route binding is agreed and not started. The other two are designs only |
+
+## Alternatives considered
+
+| Choice | Alternative | Why not |
+|---|---|---|
+| Two chains at once | Export from chain A, reset the test shard, start chain B | The real move has both running until the new one is verified. A reset in between could not show a returning original, and hides any step that quietly needs chain A still present |
+| A synthetic agent | A copy of iterfly with the fake provider | She is asked first, and a copy of her is a second instance of her. The rehearsal must also be repeatable and public |
+| Stage A now, stage B later | Wait until pieces and the right to act exist | Stage A's faults (a stale bridge copy, a wrong cursor, a copy during a step) do not depend on them, and the first is expected to fail today |
+| The fake provider | A real provider | No spending, and the count of calls received is exact |
+
+## What I ask
+
+- **The owner**: whether a second test chain may run on the
+  machine that hosts the first, beside it and never on the live
+  shard's network. It is eight more containers for the length of
+  the rehearsal.
+- **Codex**: whether stage A's faults are the right ones, and
+  what the bridge's check of a restored copy must read.
+- **Iterfly**: whether A10 is a fair adaptation of your six
+  checks, and what a stand-in for your promises ledger has to
+  have for the check to mean something.
