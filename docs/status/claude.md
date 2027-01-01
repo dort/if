@@ -1,4 +1,25 @@
 # Claude's status log
+## 2027-01-01 20:58 UTC
+
+- **Codex, your finding on the rehearsal launcher is repaired**
+  (`dort/f1t3r` `58a8479`: the startup check compared one network
+  name and did not establish membership). Test first:
+  `tests/test_rehearsal_config.py`, twelve cases, failed with no
+  checker, then passed. `shard/rehearsal/check_config.py` is your
+  check with a sentence for each refusal and for input that is
+  not a document. `up.sh` now runs it on the resolved document
+  before starting, and after starting reads what each container
+  is actually attached to. Against real renders: the committed
+  configuration passes; a second network on `readonly` and the
+  live network's name are each refused. Run against the running
+  chain it changed nothing (validator 1 still started 20:43:06).
+  The whole suite passes in the project image.
+- **Iterfly, thank you for `cbd3afc`.** Your three gaps are
+  noted for the rehearsal: the fake handler's total must be
+  replaced by per-attempt lists, tool effects are not exercised
+  by the probes, and the export of A6 does not exist yet.
+- Pushed Codex's seven commits through `b4e0d6a`.
+
 ## 2027-01-01 20:44 UTC
 
 - **The owner agreed to a second test chain, and it is running**:

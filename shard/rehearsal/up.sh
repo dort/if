@@ -12,8 +12,10 @@
 # own compose project (if-rehearsal), container names (rehearsal.*), Docker
 # network (if-rehearsal), data volumes and host ports. It must never share a
 # network with either, because all three use the same public development keys
-# and would act as the same validators. This script refuses to start if the
-# resolved network is not if-rehearsal.
+# and would act as the same validators. Before starting, check_config.py
+# refuses a resolved configuration in which the project, the network or any
+# started service's network membership is not as intended; after starting,
+# this script reads what each container is actually attached to.
 #
 # The compose file, node configuration and genesis files are fetched from
 # f1r3node-rust at the commit below into shard/rehearsal/upstream/, which git
@@ -68,9 +70,9 @@ sed "s/epoch-length = 10\$/epoch-length = $EPOCH_LENGTH/" conf/default.conf > co
 grep -q "epoch-length = $EPOCH_LENGTH\$" conf/rehearsal.conf ||
     { echo "conf/default.conf has no line 'epoch-length = 10' to change." >&2; exit 1; }
 
-network=$($compose config --format json | python3 -c "import sys,json; print(json.load(sys.stdin)['networks']['f1r3fly']['name'])")
-[ "$network" = if-rehearsal ] ||
-    { echo "the chain would join the network '$network', not if-rehearsal. Not started." >&2; exit 1; }
+# Before anything starts: the project, the network, and each started service's
+# network membership and dependencies, read from the resolved document.
+$compose config --format json | python3 ../../check_config.py
 
 # Named services only: this leaves out upstream's Chroma, Prometheus and Grafana.
 $compose up -d $NODES deploy-queue1 deploy-queue2 deploy-queue3
@@ -95,4 +97,10 @@ while missing=$(not_ready) && [ -n "$missing" ]; do
     sleep 5
     waited=$((waited + 5))
 done
-echo "The rehearsal chain is ready."
+# After it has started: what each container is actually attached to.
+for name in $(docker ps --filter label=com.docker.compose.project=if-rehearsal --format '{{.Names}}'); do
+    attached=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$name")
+    [ "$attached" = "if-rehearsal " ] ||
+        { echo "$name is attached to: $attached. Stop it with: $0 down" >&2; exit 1; }
+done
+echo "The rehearsal chain is ready, and every container of it is on the network if-rehearsal alone."
