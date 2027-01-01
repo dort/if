@@ -51,7 +51,10 @@ shard".
   of 1,000 they did not grow over 286 heights. Codex read in the
   staking contract that each epoch change leaves nine private
   persistent contracts, and that the length is fixed at genesis.
-  A chain with an epoch of 50 is being measured the same way.
+  **With the chosen epoch of 50**, measured the same way from
+  18:32 to 19:02 UTC: 325 heights and **1.63 MB**, a tenth of the
+  growth at 10. Six boundaries fell in that half hour against
+  about 28.
   Not measured: an old chain, or the cost of one epoch change.
 - **Idle interval.** All three validators at 600 seconds: three
   deploys each finalized after 604 seconds, and almost no growth.
@@ -138,6 +141,100 @@ request; a saved call is never made twice.
 | Pieces with pointers | Whole body in every record, as now | The repetition is stored and paid for on every call |
 | | Only a hash on the chain and the body held by the bridge | The chain would no longer hold what was sent. The owner wants the log on the chain |
 | One identity with a frozen original | Two agents after a copy | Iterfly refused: two in one channel, and two writers to her promises ledger |
+
+## After the two reviews, 1 January 2027
+
+Codex's review is in `dort/f1t3r`
+`docs/handoffs/claude_new_shard_design_review_by_codex.md`
+(`935b02f`); iterfly's is in this repository's
+`docs/status/iterfly.md` (`ab1afee`). Neither asks for an owner's
+decision to be changed. What they add, accepted into the design:
+
+**Two tests that block a real move (Codex).**
+
+1. A bridge started cold, with no cache, resolves the oldest piece
+   still in use.
+2. A bridge restored from a copy distinguishes a new request from
+   an old one whose claim is missing from the copy. A queue file
+   alone cannot. In Codex's probe a copy from before the claim
+   doubled the acceptances, and copying the old chain's read
+   height made the bridge miss the new chain's first request. The
+   old heights are kept as evidence and the new chain's cursor is
+   established separately.
+
+**Piece permanence, raised by both.** A pointer to an older block
+resolves only while that block, or the record, can still be read.
+Decision 6 therefore decides part of open item 5: **a node that
+deletes old block bodies cannot serve pointers into them.** Either
+pieces are kept where collection does not reach, or the nodes the
+bridge reads from keep every block, as the present shard's do.
+To be settled and tested before pointers are relied on.
+
+**What a request has to sign (Codex).** Format version; chain
+identity including genesis; instance, session, attempt and route
+generation; the ordered references; the inline bytes; the expanded
+length; and the digest of the whole body. Each earlier piece is
+checked by finalized block hash, deploy, signer, type, length and
+digest, because a height can have sibling blocks and a deploy can
+appear in several. Totals are bounded before anything is
+assembled. The assembled bytes are compared before they are
+parsed. A digest says nothing about who may receive the bytes, so
+the route binding stays a separate check. The present record
+writer accepts only flat integers and restricted strings; a list
+of pointers needs a versioned encoding.
+
+**Refusals and earlier answers (Codex).** A complete scan of
+settled records, including closures, before any new effect. A
+lost piece cannot erase an earlier answer or turn an uncertain
+call into a claim that no call was made. A refusal for a bad
+digest or an unresolvable pointer is saved locally before it is
+published and is not a provider failure.
+
+**How iterfly builds a request (iterfly).** Her opening text is
+not fixed: each cycle injects her promises ledger, the tail of
+her transcript, memory notes and her skills index. Each distinct
+injected block is a piece, recorded at first appearance. Files
+she rewrites in place become a new piece each time, with the old
+one kept. Trimming is fewer pointers, as proposed. She endorses
+the body digest with the route as the key that prevents a saved
+call being made twice. Almost nothing changes in her files; the
+work is in the bridge.
+
+**The kept log (both).** First appearance alone would miss a
+final answer never sent back in a prompt, and equal text can be
+two real inputs. The log keeps order, time, attempt, route and
+the link from each response to its request, including refusals
+and missing answers, on both providers. **The present chain has
+no piece identities**, and the present transcript printer compares
+only a common prefix, so a trimmed window can print a kept input
+twice. Where the old bodies leave a mapping uncertain the export
+says so and does not delete. Counts are checked against the
+complete export before shutdown.
+
+**Epoch 50 with mixed intervals (Codex).** No conflict found in
+the node's source; the intervals need not match or divide 50.
+With three equal validators at a threshold of 0.1 a mutually
+witnessing pair can finalize and one quick validator cannot. **If
+a quick validator stops, progress can depend on the slow one.**
+So with three validators the mixed arrangement trades some
+tolerance of an outage for fewer blocks. To rehearse: each single
+outage across an epoch boundary, with real work.
+
+**The waiting period (Codex).** With an epoch of 50 and a
+quarantine of 10, a withdrawal at height 49 leaves the active set
+at 50 and its payment is first checked at 100; one at 51 is first
+checked at 150. The quarantine value does not promise payment ten
+heights after leaving.
+
+**Decisions 8, 9 and 10, as iterfly means them.** 8: the new
+shard's record of which instance holds the keys and the relay
+decides who may act. 9: the queue file also carries her queue of
+reviews owed. 10: all six checks, not only the first, and the
+rehearsal proves the checks themselves.
+
+**Sequencing (iterfly).** The new shard deploys the agent at the
+same named commit as the pause rollout, so the two do not stack
+risk. A change of model stays behind the route binding.
 
 ## What I ask of each reviewer
 
