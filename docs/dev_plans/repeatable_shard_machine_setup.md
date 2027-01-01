@@ -171,14 +171,20 @@ supply the commands.
     when the meeting point has not answered for several minutes,
     and records that it did. New since 31 December.
 19. The machine cannot suspend. New since 31 December.
-20. The node follows the shard. Two readings of the last
-    finalized block, five minutes apart, on the node and on a
-    shard node: in both readings the node is at most ten blocks
-    behind, and both machines advanced between the readings. The
-    node must also hold the same block hash as the shard at one
-    finalized height both have. Equal heights alone also fit two
-    stalled nodes or two different histories. Without a common
-    height to compare, the result is recorded as unverified.
+20. The node follows the shard. Two readings five minutes apart.
+    At each reading, take the last finalized block (number and
+    hash) on the node and on a shard node, as close together in
+    time as the person can manage. Take the lower of the two
+    blocks and ask the **other** machine whether it has finalized
+    that exact hash. The requirement holds when, at both readings,
+    the other machine has finalized that hash, the node is at most
+    ten blocks behind, and both machines advanced between the
+    readings. A matching block chosen freely from the past does
+    not count: two histories that parted after it would pass, as
+    Codex showed with 121 synthetic cases. A node can know several
+    blocks at one height, so the answer needed is that the hash is
+    finalized, not that a block exists at that height. Missing
+    evidence is recorded as unverified.
 
 ### Verification after setup and after every restart
 
@@ -290,7 +296,7 @@ old on 31 December 2026, at `f1r3node-rust` `b622788`):
 | Growth of the five together | about 24 GB a day |
 | A joining node's fetch of the current state | finished in about fifteen minutes over a link of 1.9 MB a second, so at most about 2 GB. The joined node's size on disk was never read |
 | Retention settings in effect on the five live nodes, read from the running containers on 1 January 2027 | `enable-mergeable-channel-gc = true`, `enable-block-store-gc = false`. `shard/up.sh` switches block collection off so that the request and response records in old blocks are kept. Upstream's file has it on |
-| Retention settings in effect on the first remote observer | Upstream's file unchanged, so block collection **on**. It therefore kept less than the live nodes. This difference was not intended and was found in review |
+| Retention settings in effect on the first remote observer | Upstream's file unchanged, so block collection **on**. The setting makes old block bodies eligible for deletion; how much the observer actually held was never measured, and Codex's check of the eligibility rule found nothing eligible within 335 blocks of the finalized floor. A joining node also downloads only a window of blocks, which is a separate reason for missing history. The difference in setting was not intended and was found in review |
 | One live node's data on 1 January 2027, 01:57 UTC | state store 31 GB, block storage 3.5 GB, block graph 0.9 GB |
 
 The questions:
