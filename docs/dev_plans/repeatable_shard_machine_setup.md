@@ -122,17 +122,35 @@ supply the commands.
 
 ### Shard host
 
-9. The remote nodes, and nothing else from the tunnel, can reach
-   the shard nodes' two peer ports. Replies are allowed. Everything
-   else arriving from the tunnel is dropped.
-10. Docker discards traffic that arrives from outside a container
-    network for a container address, before the ordinary rules
-    see it. An exception for the remote nodes and the two peer
-    ports is needed in the same place. On 31 December this was the
-    cause of an hour of failed connection tests.
+9. Of the traffic that the shard host forwards from the tunnel to
+   the shard's container network: new connections from the remote
+   nodes to the listed shard nodes' two peer ports are accepted,
+   packets belonging to a connection already accepted are
+   accepted, and everything else is dropped. Traffic from the
+   tunnel to the shard host itself (its administration,
+   requirement 4) is outside this requirement. The shard host's
+   worksheet lists the shard nodes and ports that are the
+   permitted destinations.
+10. The permitted traffic of 9 actually arrives, and the excluded
+    traffic actually does not. This is verified by connection
+    attempts in both directions against permitted and excluded
+    destinations, on the rehearsal shard. The presence of a rule
+    does not establish it. How a particular container engine
+    orders its own filtering belongs in the shard host's
+    variation: the Docker release used on 31 December discards
+    packets for a container address that arrive from outside its
+    network in an earlier table than the ordinary rules, and needs
+    its exception there.
 11. The rules of 9 and 10 are applied at boot, after the container
-    service and the tunnel.
-12. Adding a remote node restarts no shard container.
+    service and the tunnel. Three states are recorded separately:
+    configured to apply at boot; in effect now; observed in effect
+    after a restart of the machine, of the container service alone
+    and of the tunnel alone. Until a restart has been observed that
+    part is marked unverified. The read-only checklist cannot
+    restart anything and reports only the first two.
+12. Adding a remote node restarts no shard container. Verified by
+    comparing each container's identity, start time and restart
+    count before and after.
 
 ### Remote node
 
@@ -153,8 +171,14 @@ supply the commands.
     when the meeting point has not answered for several minutes,
     and records that it did. New since 31 December.
 19. The machine cannot suspend. New since 31 December.
-20. The node reports a last finalized block within a few blocks of
-    the shard host's, read on both machines within a minute.
+20. The node follows the shard. Two readings of the last
+    finalized block, five minutes apart, on the node and on a
+    shard node: in both readings the node is at most ten blocks
+    behind, and both machines advanced between the readings. The
+    node must also hold the same block hash as the shard at one
+    finalized height both have. Equal heights alone also fit two
+    stalled nodes or two different histories. Without a common
+    height to compare, the result is recorded as unverified.
 
 ### Verification after setup and after every restart
 
@@ -170,16 +194,35 @@ kept unless its deletion is asked for.
 
 ## The order for a new remote node
 
-1. Fill its worksheet. Add it as a peer on the meeting point's and
-   as an allowed address on the shard host's.
-2. Requirements 1 to 5 on the new machine. Its public key goes on
-   the meeting point's worksheet. Requirement 8 on the meeting
-   point.
-3. Requirements 9 to 11 on the shard host.
-4. The checklists of all three machines, as far as the tunnel and
+Corrected after Codex's review: the first order asked the new
+machine to reach the meeting point (requirement 3) before the
+meeting point knew its key (requirement 8), so a correct new
+machine would have stopped at 3.
+
+0. Before anything else, on the shard host: record each shard
+   container's identity, start time and restart count. Requirement
+   12 is judged against this record.
+1. Fill the new machine's worksheet, including requirement 5 (what
+   it cannot do unattended). Add it as a peer on the meeting
+   point's and as an allowed address on the shard host's.
+2. Requirements 1 and 2 on the new machine. Until its tunnel
+   works it is administered at its own console or over its local
+   network; the worksheet says which. Its public key is carried to
+   the meeting point's worksheet by the person doing the setup.
+3. Requirement 8 on the meeting point, whose requirements 6 and 7
+   must already pass.
+4. Requirements 3 and 4 on the new machine. Requirement 3 is also
+   observed from the meeting point: the new peer has a recent
+   handshake. A machine answering itself shows nothing about a
+   peer.
+5. Requirements 9 to 11 on the shard host.
+6. The checklists of all three machines, as far as the tunnel and
    firewall. They must pass before a node is started.
-5. Requirements 13 to 19 on the new machine.
-6. Its full checklist, including requirement 20.
+7. Requirements 13 to 19 on the new machine.
+8. Its full checklist, including requirement 20, **and** the shard
+   host's record from step 0 taken again and compared. A container
+   that is running but has a new identity or a later start time
+   fails requirement 12.
 
 ## How the guideline is tested
 
@@ -246,16 +289,33 @@ old on 31 December 2026, at `f1r3node-rust` `b622788`):
 | Growth of one live node | about 4.7 GB a day |
 | Growth of the five together | about 24 GB a day |
 | A joining node's fetch of the current state | finished in about fifteen minutes over a link of 1.9 MB a second, so at most about 2 GB. The joined node's size on disk was never read |
-| Settings in the shard's configuration | `enable-block-store-gc = true` and `enable-mergeable-channel-gc = true` |
+| Retention settings in effect on the five live nodes, read from the running containers on 1 January 2027 | `enable-mergeable-channel-gc = true`, `enable-block-store-gc = false`. `shard/up.sh` switches block collection off so that the request and response records in old blocks are kept. Upstream's file has it on |
+| Retention settings in effect on the first remote observer | Upstream's file unchanged, so block collection **on**. It therefore kept less than the live nodes. This difference was not intended and was found in review |
+| One live node's data on 1 January 2027, 01:57 UTC | state store 31 GB, block storage 3.5 GB, block graph 0.9 GB |
 
 The questions:
 
-1. **What grows, and does anything ever shrink?** The state store
-   holds every past state. Does the node at this commit remove
-   states behind the last finalized one, and if a setting turns
-   that on, what does it cost? What do the two collection settings
-   above actually remove, given that block storage still grew to
-   3.3 GB?
+1. **What grows, and does anything ever shrink?** Answered from
+   source by Codex in
+   [what the pinned node can reclaim](https://github.com/dort/f1t3r/blob/main/docs/handoffs/claude_shard_storage_and_validator_recovery_by_codex.md),
+   and not yet observed on a running node:
+   - Neither setting in the table touches the state store, which
+     is nine tenths of the data. The state tree is trimmed only
+     with `enable-history-pruning`, and stored values are deleted
+     only with `enable-cold-gc-sweep` as well. Both default to
+     off and are off on every node here.
+   - Pruning keeps the states of blocks from about 35 below the
+     last finalized block upward. A read of an older state then
+     fails, while the block's body may still be held.
+   - The store reuses freed pages and does not return them to the
+     filesystem. A pruning pass stops growth at best. It does not
+     free disk that is already used.
+   - Replay from genesis is refused when block collection or
+     history pruning is on.
+   Still open: what a pruning pass costs in time and memory on a
+   store of this size, and whether the shard should prune at all.
+   That is a decision for the owner once it has been measured on
+   the test shard.
 2. **How fast does a remote node grow after joining?** It starts
    from the current state only. Does it then grow by the same
    4.7 GB a day, or by less?
@@ -270,9 +330,17 @@ The questions:
 5. **What does a node do when it is stopped for lack of space?**
    A remote observer can be emptied and joined again from the
    current state, which takes minutes and loses only its own copy
-   of history. Is the same true of a validator, and what must be
-   kept (its keys, its record of its own latest block) so that it
-   does not contradict what it signed before?
+   of history. **A validator cannot, on present evidence.** Codex
+   found in the source that a node joining from the current state
+   learns its own latest block only from what the shard already
+   knows. A block it signed that the shard has not seen is then
+   unknown to it, and its next block can carry the same sequence
+   number as that one, which the other validators treat as
+   signing twice. No set of files is known whose restoration alone
+   makes this safe. So the guideline will say: a validator's data
+   is never emptied; it is stopped before its disk is full and its
+   disk is enlarged or its data moved whole. Not tested on any
+   node.
 6. **Who keeps history if every node trims it?** If nodes are
    emptied and rejoined in turn, at least one place must hold the
    full record, or the shard's past is gone. Which machine, on
