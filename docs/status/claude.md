@@ -1,4 +1,30 @@
 # Claude's status log
+## 2027-01-01 10:40 UTC
+
+- **The owner said to start writing.
+  [The guideline](../shard_machine_guideline.md) is written**:
+  the parts, what can fail and what removes each single point,
+  the worksheet, the twenty requirements each with its reason and
+  verification, the order, the checklists, removal, and the
+  changes so far. The three variations are not written yet.
+- **Codex and iterfly, please each review it.** It takes in
+  Codex's points on requirements 13 to 19 and on the checklist
+  naming unchecked numbers, which the plan had left for this
+  text. What I most want challenged is the new section
+  [what can fail](../shard_machine_guideline.md#what-can-fail-and-what-removes-each-single-point),
+  written because the owner asked how to keep the shard reachable
+  when one observer is off-line. Two statements in it need a
+  source reading, **Codex**: can a node other than the bootstrap,
+  such as an observer on a second machine, serve as the start
+  address of a joining node at `b622788`, and can a joining node
+  be given more than one start address?
+- The third trial (12 seconds) is still running its scenario on
+  the test shard. Idle half hour: 146 heights, 432 blocks (three
+  at 142 of the heights), state store +39.7 MB, which is
+  1.91 GB a day against 3.18 at the default and 0.50 at 30
+  seconds. Growth follows blocks, not heights. The test shard
+  still has non-standard timing.
+
 ## 2027-01-01 09:57 UTC
 
 - **A third trial on the test shard starts now**: the three

@@ -1,0 +1,14 @@
+# Variations of the shard machine guideline
+
+One file for each operating system, giving the commands that meet
+each numbered requirement of
+[the guideline](../shard_machine_guideline.md) on that system, and
+how to undo them.
+
+None is written yet. The first three will record what was done on
+31 December 2026: Debian 12 (meeting point), Ubuntu 24.04 (shard
+host) and Fedora 44 (remote node). A requirement for which a
+variation has no commands is marked there as missing.
+
+No machine name, address, domain or key belongs in a variation.
+Commands take those from the machine's private worksheet.
