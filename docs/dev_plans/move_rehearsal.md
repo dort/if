@@ -81,6 +81,83 @@ each:
 | The first fault | The bridge's check of a restored copy against settled records | Not built. Codex's review says what it must do |
 | Stage B | Route binding; pieces with pointers; the record of who may act | Route binding is agreed and not started. The other two are designs only |
 
+## After Codex's review, 1 January 2027
+
+Codex's review is in `dort/f1t3r`
+`docs/handoffs/claude_move_rehearsal_review_by_codex.md`, with a
+probe (`failure_tests/probe_move_rehearsal.py` at `1855b0a`) that
+I ran from clean exports with the same three results. All five
+faults stay. What changes:
+
+**An ordinary run can pass without testing recovery at all.** If
+chain A is drained and only new work is issued on chain B, no
+step exercises a restored bridge. So the first fault is split
+into the cases the probe reproduces, each run with the original
+request visible to the bridge and again with a second request
+for the same attempt:
+
+| The copy of the bridge's state was taken | What the bridge then reads | What today's code does |
+|---|---|---|
+| Before the claim | The request alone | Sends it again |
+| After sending | The request alone | Nothing; outcome unknown |
+| After the answer was saved | The request alone | Nothing; uses the saved answer |
+| Before the claim | The request with its response, or with an owner's supersede | Nothing |
+| Before the claim | The request with its answer, then a second request for the same attempt | **Sends the second** |
+| Before the claim | The request with an unknown outcome, then the next attempt | **Sends the next attempt despite the hold** |
+| With the hold kept | The same | Nothing |
+
+A response on the chain marks its request answered. It does not
+rebuild the bridge's claim or its list of unresolved requests. In
+the probe a stale copy also turned a settled refusal of an
+automatic release into an honoured one.
+
+**Before either writer is enabled on chain B** (Codex's list,
+taken as steps between A5 and A8):
+
+1. The old agent, bridge and relay are fenced. The chain's
+   identity, its genesis, and the final cut by height and hash
+   are recorded. Everything up to that cut is read from a
+   complete, verified baseline. A missing block, a tip that went
+   backwards or conflicting evidence holds the move.
+2. Every request is joined to its session, attempt, exact bytes
+   and route; every response to its request; both kinds of
+   supersede and the bridge's releases by both identities; and
+   the owner's tool decisions, the pending deploy and the tool
+   progress with the start they belong to.
+3. That is compared with the bridge's final files: calls, saved
+   replies and releases, unresolved requests, the allowance's
+   sequence and limits. **The bridge's files go into the
+   manifest separately from the volume.** Chain A's two height
+   files are kept as evidence, each is tried transplanted to show
+   the loss, and chain B gets an origin of its own.
+4. An open request with an empty copy looks the same whether the
+   call was never made or was made and its answer lost. Both are
+   simulated against the same scan. Without an independent,
+   durable record that no call was made, the uncertainty is kept
+   under the present hold rules. A queue entry, a new session or
+   a missing response is not such a record.
+
+**Corrections to the steps.**
+
+- A3 is checked again after A4. The pause waits for pending work,
+  tool progress and holds to clear; its acknowledgement names the
+  session and the pause request and **cannot name an open
+  attempt**. An open attempt is captured separately.
+- A queue file that contains unresolved work does not show a
+  clean pause. The caller would submit a stored deploy again with
+  its old start height, so an unresolved case blocks the move
+  until it is reconciled. Chain A's signed deploys and heights
+  are never carried into chain B's caller.
+- The copy is checked against the manifest before chain B is
+  started or any cursor changed.
+- A6 and A11 compare the scripted expectations with the fake
+  provider's log **for each attempt**, by request identity and
+  bytes. A total can hide one duplicate cancelling one omission.
+- The returning original (fault five, step B3) is tried both cut
+  off from chain B and able to see it.
+- A separate clean run, with one arrival for each expected call,
+  shows continuity. A safe hold alone does not.
+
 ## Alternatives considered
 
 | Choice | Alternative | Why not |
