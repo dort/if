@@ -97,10 +97,7 @@ while missing=$(not_ready) && [ -n "$missing" ]; do
     sleep 5
     waited=$((waited + 5))
 done
-# After it has started: every expected service once, running, and attached to
-# the chain's network alone. A listing that fails or comes back short stops here.
-ids=$(docker ps -aq --filter label=com.docker.compose.project=if-rehearsal) ||
-    { echo "could not list the chain's containers" >&2; exit 1; }
-[ -n "$ids" ] || { echo "no container of the chain was listed" >&2; exit 1; }
-docker inspect $ids | python3 ../../check_config.py --running
+# After it has started: the project's containers are exactly the expected
+# services, each once, running, and attached to the chain's network alone.
+python3 ../../check_config.py --running
 echo "The rehearsal chain is ready, and every container of it is on the network if-rehearsal alone."

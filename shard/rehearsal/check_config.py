@@ -4,16 +4,20 @@ Reads the resolved Compose document (`docker compose config --format json`) on
 standard input. Prints nothing about the configuration. Exits non-zero with one
 line naming what is wrong.
 
-With --running it reads `docker inspect` output for the project's containers
-instead, after a start, and refuses unless every expected service is there
-once, running, and attached to the chain's network alone.
+With --running it reads nothing from standard input. It asks Docker, after a
+start, for the project's containers and refuses unless they are exactly the
+expected services, each once, running, and attached to the chain's network
+alone.
 
 Both checks follow Codex's reviews. The first version compared only the name
 of one network, so a service given a second network passed it. The first
 check after a start looped over whatever a listing returned, so an empty or
-failed listing read as nothing being wrong.
+failed listing read as nothing being wrong. The second accepted a ninth
+service of the project on another network, and output from an inspection
+that had failed.
 """
 import json
+import subprocess
 import sys
 
 PROJECT = "if-rehearsal"
@@ -53,7 +57,8 @@ def problem_in_text(text):
 def running_problem(containers):
     """The same for what `docker inspect` reports of the project's containers after a start.
 
-    Every expected service must be there once, running, attached to the chain's network alone.
+    The expected services and no others must be there, each once, running, attached to the
+    chain's network alone.
     A listing that is empty or short is a problem: it must not read as nothing being wrong."""
     seen = {}
     for container in containers:
@@ -61,6 +66,9 @@ def running_problem(containers):
         if service in seen:
             return f"service {service} has more than one container"
         seen[service] = container
+    unexpected = sorted(str(name) for name in set(seen) - SERVICES)
+    if unexpected:
+        return "the project has containers of services this script does not start: " + ", ".join(unexpected)
     missing = sorted(SERVICES - set(seen))
     if missing:
         return "missing from the running containers: " + ", ".join(missing)
@@ -83,9 +91,32 @@ def running_problem_in_text(text):
     return running_problem(containers)
 
 
+def running_problem_from_docker(run):
+    """The same, read from Docker. `run` takes a command and returns its exit status and output.
+
+    Each command's exit status is read by itself: output printed by a command that failed is not used."""
+    listing = run(["docker", "ps", "-aq", "--filter", "label=com.docker.compose.project=" + PROJECT])
+    if listing.returncode != 0:
+        return "the listing of the chain's containers failed"
+    ids = listing.stdout.split()
+    if not ids:
+        return "no container of the chain was listed"
+    inspection = run(["docker", "inspect", *ids])
+    if inspection.returncode != 0:
+        return "the inspection of the chain's containers failed"
+    found = running_problem_in_text(inspection.stdout)
+    if found:
+        return found
+    rows = len(json.loads(inspection.stdout))
+    if rows != len(ids):
+        return f"the inspection returned {rows} of {len(ids)} listed containers"
+    return None
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--running"]:
-        found = running_problem_in_text(sys.stdin.read())
+        found = running_problem_from_docker(
+            lambda command: subprocess.run(command, capture_output=True, text=True))
         if found:
             sys.exit(found + ". Stop the chain with: shard/rehearsal/up.sh down")
     else:

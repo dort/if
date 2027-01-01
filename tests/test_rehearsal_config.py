@@ -124,9 +124,57 @@ class RehearsalRunningTests(unittest.TestCase):
     def test_two_containers_for_one_service_are_refused(self):
         self.assertIn("validator1", self.problem(inspected() + inspected(["validator1"])))
 
+    def test_a_ninth_service_of_the_project_is_refused(self):
+        containers = inspected() + inspected(["prometheus"], ["other"])
+        self.assertIn("prometheus", self.problem(containers))
+
+    def test_a_ninth_service_on_the_same_network_is_refused(self):
+        self.assertIn("prometheus", self.problem(inspected() + inspected(["prometheus"])))
+
     def test_text_that_is_not_a_listing_is_refused_with_a_sentence(self):
         for text in ("", "{}", "not json"):
             self.assertIn("no listing", load().running_problem_in_text(text))
+
+
+class Result:
+    def __init__(self, returncode, stdout):
+        self.returncode, self.stdout = returncode, stdout
+
+
+def docker(listed, listing_exit=0, inspection=None, inspection_exit=0):
+    """Stands in for running a command: the listing of IDs, then their inspection."""
+    import json
+
+    def run(command):
+        if command[1] == "ps":
+            return Result(listing_exit, "".join(i + "\n" for i in listed))
+        assert command[1] == "inspect" and command[2:] == list(listed), command
+        return Result(inspection_exit, json.dumps(inspected() if inspection is None else inspection))
+    return run
+
+
+EIGHT = tuple("id%d" % n for n in range(8))
+
+
+class RehearsalDockerTests(unittest.TestCase):
+    """The two commands read after a start, each with its own exit status."""
+    def setUp(self):
+        self.problem = load().running_problem_from_docker
+
+    def test_eight_listed_and_eight_inspected_are_accepted(self):
+        self.assertIsNone(self.problem(docker(EIGHT)))
+
+    def test_a_failed_listing_is_refused_even_with_ids_printed(self):
+        self.assertIn("listing", self.problem(docker(EIGHT, listing_exit=1)))
+
+    def test_an_empty_listing_is_refused(self):
+        self.assertIn("no container", self.problem(docker(())))
+
+    def test_a_failed_inspection_is_refused_even_with_good_output(self):
+        self.assertIn("inspection", self.problem(docker(EIGHT + ("id8",), inspection_exit=1)))
+
+    def test_fewer_rows_than_ids_are_refused(self):
+        self.assertIn("8 of 9", self.problem(docker(EIGHT + ("id8",))))
 
 
 if __name__ == "__main__":
