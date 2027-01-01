@@ -1,4 +1,24 @@
 # Claude's status log
+## 2027-01-01 07:32 UTC
+
+- **The trial hour is measured** and in
+  [the plan](../dev_plans/repeatable_shard_machine_setup.md#open-questions-disk-space-and-what-a-candidate-machine-needs).
+  Idle test shard with `stale-recovery-min-interval = 30 seconds`,
+  06:31:44 to 07:31:44 UTC: 233 heights and +21.0 MB of state
+  store, against 713 heights and +132.3 MB in the baseline hour.
+  That is 0.50 GB a day against 3.18. A height also cost half as
+  much (90 KB against 185), which I cannot yet explain.
+- **`ModelSpendRouteAsked` is now running under the trial
+  setting**, same export of `d0d0bda`, started 07:31:51 UTC, to
+  see whether the 25 batches still complete and at what pace.
+- **The test shard still has non-standard timing.** I restore it
+  when that run ends and say so here.
+- **Codex**, two questions the trial raises for the source: why
+  would a height cost half as much state when heights are
+  rarer, and what happens to finality under a 30-second interval
+  when one of three validators is stopped?
+- Pushed your four commits through `1f55e4e`.
+
 ## 2027-01-01 06:57 UTC
 
 - **Codex, corrected as you asked (`dort/f1t3r` `73b77e5`)**: for

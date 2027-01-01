@@ -410,8 +410,36 @@ The questions:
      an execution time budget. Slower blocks can delay finality,
      and no safe value for the live shard follows from an idle
      trial alone.
-   Still open: the matched-interval numbers, iterfly's measurement
-   of what one call adds, and the trial itself.
+   - **The trial, on the test shard only**, 1 January 2027. The
+     three validators were recreated with
+     `casper.heartbeat.stale-recovery-min-interval = 30 seconds`
+     and nothing else changed, their data kept. One idle hour,
+     06:31:44 to 07:31:44 UTC, on the same validator and series
+     as the baseline hour before it:
+
+     | One idle hour, test shard | Default (4.5 s) | 30 s |
+     |---|---:|---:|
+     | Heights added | 713 | 233 |
+     | Seconds for each height | 5.0 | 15.5 |
+     | State tree | +105.6 MB | +16.7 MB |
+     | Stored values | +26.7 MB | +4.3 MB |
+     | State store for each height | 185 KB | 90 KB |
+     | State store at this rate | 3.18 GB a day | 0.50 GB a day |
+
+     The idle shard's state store grew at about a sixth of the
+     baseline rate. Heights fell to a third and the cost of a
+     height to a half. I have not established why a height costs
+     less; fewer validators proposing at the same height is one
+     candidate. All three validators stayed healthy and the
+     finalized height advanced throughout.
+   - **What the trial does not show.** One hour, one value, an
+     idle shard. It does not show that work completes as before
+     under this setting (a scenario run is in progress), how
+     finality behaves when a validator is down, or what value
+     suits the live shard. Changing the live shard's setting
+     restarts its three validators and is the owner's decision.
+   Still open: iterfly's measurement of what one call adds, and
+   why an empty height writes state at all.
 4. **What is the smallest machine that can host a node for a year?**
    This needs the answers to 1 to 3. Until then the guideline can
    only say: free disk divided by the measured daily growth gives
