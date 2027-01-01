@@ -35,7 +35,7 @@ A **machine** has one of three roles in this guideline.
 
 | Role | What it is |
 |---|---|
-| Shard host | Runs shard nodes in one container network |
+| Shard host | Runs one or more of the shard's validators or its bootstrap node. **There can be several.** Today there is one, which is a fact about the present installation and not about shards |
 | Meeting point | Has a public address. Machines behind home or office routers open a tunnel to it, and it forwards between them. It runs no node |
 | Remote node | Runs one node that reaches the shard host's nodes through the tunnel |
 
@@ -45,10 +45,19 @@ meeting point exists.
 
 ## What can fail, and what removes each single point
 
-Today every validator and the bootstrap node run on one shard
-host, and there is one meeting point. An observer on another
-machine adds a reader. It does not make the shard survive
-anything.
+A shard is distributed by nature: its validators can each run on
+a different machine, and it then survives the loss of any one of
+them. **The present installation does not use that.** Today all
+three validators and the bootstrap node run on one shard host, and
+there is one meeting point. So today the shard stops when that one
+machine stops. An observer on another machine adds a reader. It
+does not make the shard survive anything.
+
+The agent that uses the shard is a separate question. Its
+requests and the answers to them are recorded on the shard and
+survive wherever the shard survives. Its own working files, the
+bridge to the model provider and the keys they use are on one
+machine and are not part of the shard.
 
 | What fails | Effect today | What removes it |
 |---|---|---|
@@ -57,10 +66,43 @@ anything.
 | One validator | The other two keep finalizing. Observed on the test shard on 1 January 2027 with equal weights and a fault tolerance threshold of 0.1 | Nothing needed for one. It must come back before a second fails |
 | The shard host | Every validator stops, so the shard stops. Observers elsewhere keep what they have and can still answer reads of it | Validators on different machines, so that no one machine holds two of three. This needs each validator to have its own key that is not public, and is the largest piece of work in this table |
 | A remote node's machine | That node is gone until the machine returns. Nothing else is affected | More than one observer, on different machines, for whoever needs to read |
+| The machine running the agent and its bridge | The agent stops. What it recorded on the shard remains. Its working files since the last copy are lost with the machine | **Not designed yet.** A copy of the agent's working files and the bridge's state on another machine, a way to start a replacement there, and a rule that prevents the original and the replacement from both acting under one identity. See below |
 
 The order that buys the most for the least: a second meeting
 point; then a second entry address for joining nodes; then
 validators on separate machines.
+
+### A replacement for the agent: open, raised by the owner
+
+The owner asked on 1 January 2027 for a plan that keeps a copy of
+the agent on one or more other machines, so that a new instance
+can be started when its machine is lost, and asked what should
+happen when the original returns. Nothing here is decided. What a
+plan has to settle:
+
+- **What is copied, how often, and to where.** The agent's working
+  volume and the bridge's state are small (tens of megabytes on
+  1 January 2027). The copy is as old as the last transfer;
+  anything newer exists only in what was recorded on the shard.
+- **The keys.** A replacement needs a signing key for the agent,
+  one for the bridge, the provider's key and the chat relay's
+  token. Each additional machine that holds one widens who can act
+  as the agent or spend on the provider. The owner places them;
+  they are never in a repository.
+- **Who may act.** Two instances with the same signing key and the
+  same session write conflicting records under one identity. Either
+  exactly one instance holds the right to act at a time, recorded
+  where both can read it and changed only by the owner, or the
+  replacement is a distinct agent with its own keys, session and
+  relay, sharing the original's past. The shard is the natural
+  place for that record, which means the shard must itself survive
+  the loss of the agent's machine first.
+- **The original's return.** Under the first choice it finds that
+  it no longer holds the right and stops. Under the second there
+  are two agents from then on.
+- **The agent's own view.** This changes what iterfly is. She is
+  asked before it is designed.
+
 
 ## The worksheet
 
@@ -321,3 +363,4 @@ first.
 | 2027-01-01 | Requirement 20 checks the lower sampled block on the other machine | Review by Codex: 121 synthetic diverging histories passed the earlier wording | none |
 | 2027-01-01 | Requirement 13 records the retention settings in effect | The remote node ran with block collection on, the shard's nodes with it off | Fedora 44, Ubuntu 24.04 |
 | 2027-01-01 | "What can fail": roles of nodes and what removes each single point | The owner asked how to keep the shard reachable when one observer is off-line | none |
+| 2027-01-01 | A shard host is any machine running validators and there can be several; the agent's machine as a separate point of failure; the open question of a replacement agent | The owner pointed out that the text read as if a shard had one host, and asked for a backup of the agent | none |
