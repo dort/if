@@ -20,7 +20,8 @@ def load():
 
 
 def document():
-    services = {name: {"networks": {"f1r3fly": None}} for name in SERVICES}
+    services = {name: {"networks": {"f1r3fly": None}, "container_name": "rehearsal." + name}
+                for name in SERVICES}
     services["deploy-queue1"]["depends_on"] = {"validator1": {"condition": "service_started"}}
     services["prometheus"] = {"networks": {"f1r3fly": None}}
     return {"name": "if-rehearsal", "networks": {"f1r3fly": {"name": "if-rehearsal"}}, "services": services}
@@ -68,6 +69,16 @@ class RehearsalConfigTests(unittest.TestCase):
         spec = document()
         spec["services"]["readonly"]["depends_on"] = {"prometheus": {"condition": "service_started"}}
         self.assertIn("readonly", self.problem(spec))
+
+    def test_a_container_name_of_the_live_shard_is_refused(self):
+        spec = document()
+        spec["services"]["boot"]["container_name"] = "rnode.bootstrap"
+        self.assertIn("boot", self.problem(spec))
+
+    def test_a_service_without_a_container_name_is_refused(self):
+        spec = document()
+        del spec["services"]["validator3"]["container_name"]
+        self.assertIn("validator3", self.problem(spec))
 
     def test_a_missing_service_is_refused(self):
         spec = document()

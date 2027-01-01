@@ -75,7 +75,7 @@ each:
 | For | What | State |
 |---|---|---|
 | A3 | The pause between complete steps | Written and reviewed (`942f90b`), not in service. The rehearsal uses it directly |
-| A1 | A second test chain beside the first | **Built and running since 1 January 2027, 20:44 UTC**, with the owner's agreement: `shard/rehearsal/up.sh` and `shard/rehearsal/rehearsal.yml` in this repository. Compose project and network `if-rehearsal`, containers `rehearsal.*`, ports 42411 to 42453 on the loopback address, `epoch-length = 50`. The script refuses to start on any other network. Since 22:30 UTC it runs from **a genesis made with keys from the node's own `keygen`** (tried by hand, see the status entry of that time); the launcher in the repository does not do this yet |
+| A1 | A second test chain beside the first | **Built and running since 1 January 2027, 20:44 UTC**, with the owner's agreement: `shard/rehearsal/up.sh` and `shard/rehearsal/rehearsal.yml` in this repository. Compose project and network `if-rehearsal`, containers `rehearsal.*`, ports 42411 to 42453 on the loopback address, `epoch-length = 50`. The script refuses to start on any other network. Since 22:30 UTC it runs from **a genesis made with keys from the node's own `keygen`** and since 23:00 UTC the launcher does this itself (`shard/rehearsal/genesis_files.py`) |
 | A6 | The export of the readable log by occurrence | Not built. The present transcript printer compares a common prefix and repeats a kept input after a trim |
 | A5, A10 | The manifest | A short script |
 | The first fault | The bridge's check of a restored copy against settled records | Not built. Codex's review says what it must do |

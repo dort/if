@@ -36,6 +36,8 @@ def problem(spec):
         service = spec.get("services", {}).get(name)
         if service is None:
             return f"service {name} is missing"
+        if not str(service.get("container_name") or "").startswith("rehearsal."):
+            return f"service {name} would not get a container name beginning with rehearsal."
         if service.get("network_mode") or set(service.get("networks") or {}) != {"f1r3fly"}:
             return f"service {name} is not on the chain's network alone"
         if not set(service.get("depends_on") or {}) <= SERVICES:

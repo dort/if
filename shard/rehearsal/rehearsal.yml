@@ -1,25 +1,97 @@
-# Applied on top of upstream's shard.yml by shard/rehearsal/up.sh. It keeps
-# the rehearsal chain apart from every other shard on the machine: its own
-# Docker network, container names and host ports on the loopback address only.
-# The nodes' container names come from the *_HOST variables that up.sh sets.
-# Every node reads conf/rehearsal.conf, which up.sh writes.
+# Applied on top of upstream's shard.yml by shard/rehearsal/up.sh.
+#
+# It keeps the rehearsal chain apart from every other shard on the machine:
+# its own Docker network, container names and host ports on the loopback
+# address only.
+#
+# It replaces upstream's public development keys. Each validator and the
+# bootstrap node reads an encrypted key file made by the node's keygen
+# (--validator-private-key-path; the password comes from password.env). None
+# of upstream's TLS key files is mounted, so each node makes its own identity
+# on first start. The bootstrap node therefore cannot be given its own address
+# as upstream does: it starts with --standalone, and up.sh reads its identity
+# from its log before starting the others.
+#
+# up.sh sets REHEARSAL_KEYS, BOOTSTRAP_NODE_ID and the VALIDATORn_PUBLIC_KEY
+# variables. Every node reads conf/rehearsal.conf, which up.sh writes.
+x-key: &key
+  env_file: ${REHEARSAL_KEYS}/password.env
+
 services:
   boot:
+    <<: *key
+    command: !override
+      - --log-sink=stdout
+      - run
+      - --host=rehearsal.bootstrap
+      - --allow-private-addresses
+      - --standalone
+      - --validator-private-key-path=/var/lib/rnode/validator.key
+      - --required-signatures
+      - "2"
+      - --ceremony-master-mode
+      - --heartbeat-disabled
     ports: !reset []
-    volumes:
+    volumes: !override
+      - boot-data:/var/lib/rnode/
       - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+      - ${REHEARSAL_KEYS}/wallets.txt:/var/lib/rnode/genesis/wallets.txt
+      - ${REHEARSAL_KEYS}/bonds.txt:/var/lib/rnode/genesis/bonds.txt
+      - ${REHEARSAL_KEYS}/boot/f1r3fly.key:/var/lib/rnode/validator.key:ro
   validator1:
+    <<: *key
+    command: !override
+      - --log-sink=stdout
+      - run
+      - --host=rehearsal.validator1
+      - --allow-private-addresses
+      - --bootstrap=rnode://${BOOTSTRAP_NODE_ID}@rehearsal.bootstrap?protocol=40400&discovery=40404
+      - --validator-public-key=${VALIDATOR1_PUBLIC_KEY}
+      - --validator-private-key-path=/var/lib/rnode/validator.key
+      - --genesis-validator
     ports: !reset []
-    volumes:
+    volumes: !override
+      - validator1-data:/var/lib/rnode/
       - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+      - ${REHEARSAL_KEYS}/wallets.txt:/var/lib/rnode/genesis/wallets.txt
+      - ${REHEARSAL_KEYS}/bonds.txt:/var/lib/rnode/genesis/bonds.txt
+      - ${REHEARSAL_KEYS}/validator1/f1r3fly.key:/var/lib/rnode/validator.key:ro
   validator2:
+    <<: *key
+    command: !override
+      - --log-sink=stdout
+      - run
+      - --host=rehearsal.validator2
+      - --allow-private-addresses
+      - --bootstrap=rnode://${BOOTSTRAP_NODE_ID}@rehearsal.bootstrap?protocol=40400&discovery=40404
+      - --validator-public-key=${VALIDATOR2_PUBLIC_KEY}
+      - --validator-private-key-path=/var/lib/rnode/validator.key
+      - --genesis-validator
     ports: !reset []
-    volumes:
+    volumes: !override
+      - validator2-data:/var/lib/rnode/
       - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+      - ${REHEARSAL_KEYS}/wallets.txt:/var/lib/rnode/genesis/wallets.txt
+      - ${REHEARSAL_KEYS}/bonds.txt:/var/lib/rnode/genesis/bonds.txt
+      - ${REHEARSAL_KEYS}/validator2/f1r3fly.key:/var/lib/rnode/validator.key:ro
   validator3:
+    <<: *key
+    command: !override
+      - --log-sink=stdout
+      - run
+      - --host=rehearsal.validator3
+      - --allow-private-addresses
+      - --bootstrap=rnode://${BOOTSTRAP_NODE_ID}@rehearsal.bootstrap?protocol=40400&discovery=40404
+      - --validator-public-key=${VALIDATOR3_PUBLIC_KEY}
+      - --validator-private-key-path=/var/lib/rnode/validator.key
+      - --genesis-validator
     ports: !reset []
-    volumes:
+    volumes: !override
+      - validator3-data:/var/lib/rnode/
       - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+      - ${REHEARSAL_KEYS}/wallets.txt:/var/lib/rnode/genesis/wallets.txt
+      - ${REHEARSAL_KEYS}/bonds.txt:/var/lib/rnode/genesis/bonds.txt
+      - ${REHEARSAL_KEYS}/validator3/f1r3fly.key:/var/lib/rnode/validator.key:ro
   deploy-queue1:
     container_name: rehearsal.deploy-queue1
     ports: !override
@@ -36,11 +108,22 @@ services:
       - "127.0.0.1:42431:40401"
       - "127.0.0.1:42433:40403"
   readonly:
+    command: !override
+      - --log-sink=stdout
+      - run
+      - --host=rehearsal.readonly
+      - --bootstrap=rnode://${BOOTSTRAP_NODE_ID}@rehearsal.bootstrap?protocol=40400&discovery=40404
+      - --no-upnp
+      - --allow-private-addresses
+      - --heartbeat-disabled
     ports: !override
       - "127.0.0.1:42451:40401"
       - "127.0.0.1:42453:40403"
-    volumes:
+    volumes: !override
+      - readonly-data:/var/lib/rnode/
       - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+      - ${REHEARSAL_KEYS}/wallets.txt:/var/lib/rnode/genesis/wallets.txt
+      - ${REHEARSAL_KEYS}/bonds.txt:/var/lib/rnode/genesis/bonds.txt
 
 networks:
   f1r3fly:

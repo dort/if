@@ -4,15 +4,18 @@
 # validators, one deploy queue per validator, one read-only observer.
 #
 # It stands for the new shard: the same node and image as the live shard, with
-# the settings decided for the new one. Today that is one setting,
-# epoch-length = 50. Its validators still use upstream's public development
-# keys; a genesis with private keys is a later step of the rehearsal.
+# the settings decided for the new one: epoch-length = 50, and a genesis made
+# with keys from the node's own keygen in place of upstream's public
+# development keys. The keys are throwaway keys, made on first start in
+# shard/rehearsal/keys/, which git ignores; genesis_files.py says how their
+# password is handled and why that is acceptable for a rehearsal only.
 #
 # It is separate from the live shard and from the test shard in dort/f1t3r: its
 # own compose project (if-rehearsal), container names (rehearsal.*), Docker
 # network (if-rehearsal), data volumes and host ports. It must never share a
-# network with either, because all three use the same public development keys
-# and would act as the same validators. Before starting, check_config.py
+# network with either: the other two use the same public development keys as
+# each other, and a node that reaches a second chain's peers can disturb it.
+# Before starting, check_config.py
 # refuses a resolved configuration in which the project, the network or any
 # started service's network membership is not as intended; after starting,
 # this script reads what each container is actually attached to.
@@ -30,7 +33,9 @@
 # Usage:
 #   shard/rehearsal/up.sh          start the chain and wait until every service is ready
 #   shard/rehearsal/up.sh down     stop it and keep the chain data
-#   shard/rehearsal/up.sh reset    stop it and delete the chain data
+#   shard/rehearsal/up.sh reset    stop it and delete the chain data and its keys
+#
+# Needs the image if-iter, which shard/up.sh builds, to derive vault addresses.
 
 set -e
 
@@ -41,10 +46,16 @@ F1R3FLY_RUST_IMAGE=$(sed -n 's/^export F1R3FLY_RUST_IMAGE=//p' ../up.sh)
 [ -n "$UPSTREAM_COMMIT" ] && [ -n "$F1R3FLY_RUST_IMAGE" ] ||
     { echo "could not read the commit and the image from shard/up.sh" >&2; exit 1; }
 export F1R3FLY_RUST_IMAGE
+# Upstream's shard.yml requires these to be set. rehearsal.yml replaces every
+# command that used them, so no node receives them.
+export BOOTSTRAP_PRIVATE_KEY=unused VALIDATOR1_PRIVATE_KEY=unused \
+       VALIDATOR2_PRIVATE_KEY=unused VALIDATOR3_PRIVATE_KEY=unused
+export REHEARSAL_KEYS="$PWD/keys"
 export BOOTSTRAP_HOST=rehearsal.bootstrap VALIDATOR1_HOST=rehearsal.validator1 \
        VALIDATOR2_HOST=rehearsal.validator2 VALIDATOR3_HOST=rehearsal.validator3 \
        READONLY_HOST=rehearsal.readonly
 NODES="boot validator1 validator2 validator3 readonly"
+OTHERS="validator1 validator2 validator3 readonly deploy-queue1 deploy-queue2 deploy-queue3"
 READY_DEADLINE_SECONDS=300
 
 if [ ! -d upstream/.git ]; then
@@ -58,24 +69,63 @@ if [ "$(git -C upstream rev-parse -q --verify HEAD)" != "$UPSTREAM_COMMIT" ]; th
 fi
 
 cd upstream/docker
-[ -e .env ] || cp .env.example .env
 compose="docker compose -p if-rehearsal -f shard.yml -f ../../rehearsal.yml"
 
+# down and reset name no node, so placeholders satisfy the compose files.
+case "$1" in down|reset)
+    export BOOTSTRAP_NODE_ID=unused VALIDATOR1_PUBLIC_KEY=unused VALIDATOR2_PUBLIC_KEY=unused \
+           VALIDATOR3_PUBLIC_KEY=unused
+    mkdir -p "$REHEARSAL_KEYS"; [ -e "$REHEARSAL_KEYS/password.env" ] || : > "$REHEARSAL_KEYS/password.env" ;;
+esac
 case "$1" in
     down)  $compose down;    exit 0 ;;
-    reset) $compose down -v; exit 0 ;;
+    reset) $compose down -v; cd ../..; rm -rf keys; exit 0 ;;
 esac
 
 sed "s/epoch-length = 10\$/epoch-length = $EPOCH_LENGTH/" conf/default.conf > conf/rehearsal.conf
 grep -q "epoch-length = $EPOCH_LENGTH\$" conf/rehearsal.conf ||
     { echo "conf/default.conf has no line 'epoch-length = 10' to change." >&2; exit 1; }
 
-# Before anything starts: the project, the network, and each started service's
-# network membership and dependencies, read from the resolved document.
-$compose config --format json | python3 ../../check_config.py
+# Keys and genesis files, once per chain. A chain whose data exists without
+# its keys cannot be started: say so instead of making new keys for it.
+if [ ! -e "$REHEARSAL_KEYS/bonds.txt" ]; then
+    if docker volume inspect if-rehearsal_boot-data >/dev/null 2>&1; then
+        echo "chain data exists but $REHEARSAL_KEYS/bonds.txt does not. Run: $0 reset" >&2; exit 1
+    fi
+    docker image inspect if-iter >/dev/null 2>&1 ||
+        { echo "the image if-iter is missing; shard/up.sh builds it." >&2; exit 1; }
+    python3 ../../genesis_files.py keys "$REHEARSAL_KEYS" "$F1R3FLY_RUST_IMAGE"
+    docker run --rm --network none -u "$(id -u):$(id -g)" -v "$REHEARSAL_KEYS:/keys" \
+        -v "$PWD/../../genesis_files.py:/genesis_files.py:ro" --entrypoint python if-iter \
+        /genesis_files.py files /keys
+fi
+for n in 1 2 3; do
+    key=$(tr 'A-F' 'a-f' < "$REHEARSAL_KEYS/validator$n/f1r3fly.pub.hex" | tr -d '\n')
+    [ ${#key} -eq 130 ] || { echo "validator$n has no public key in $REHEARSAL_KEYS" >&2; exit 1; }
+    export "VALIDATOR${n}_PUBLIC_KEY=$key"
+done
+
+# The project, the network, and each started service's network membership and
+# dependencies, read from the resolved document before anything starts. The
+# bootstrap node's identity is not known yet and the document does not depend
+# on its value.
+BOOTSTRAP_NODE_ID=unknown $compose config --format json | python3 ../../check_config.py
+
+# The bootstrap node first. Its identity comes from the TLS key it makes on
+# first start and keeps in its volume; it prints it on every start.
+BOOTSTRAP_NODE_ID=unknown $compose up -d boot
+waited=0
+until BOOTSTRAP_NODE_ID=$(BOOTSTRAP_NODE_ID=unknown $compose logs boot 2>&1 | python3 ../../genesis_files.py node-id); do
+    if [ "$waited" -ge 120 ]; then
+        echo "the bootstrap node did not print its identity within 120s" >&2; exit 1
+    fi
+    sleep 3
+    waited=$((waited + 3))
+done
+export BOOTSTRAP_NODE_ID
 
 # Named services only: this leaves out upstream's Chroma, Prometheus and Grafana.
-$compose up -d $NODES deploy-queue1 deploy-queue2 deploy-queue3
+$compose up -d $OTHERS
 
 not_ready() {
     for node in $NODES; do
