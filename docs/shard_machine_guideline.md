@@ -62,7 +62,7 @@ machine and are not part of the shard.
 | What fails | Effect today | What removes it |
 |---|---|---|
 | The meeting point | No remote node can reach the shard host. The shard itself is unaffected. Remote nodes stop following until it returns | A second meeting point, with every machine holding a tunnel to both. Requirement 8 then applies to each |
-| The bootstrap node | Running nodes carry on. No new node can join | Give a joining node more than one address to start from. Whether another node, such as an observer on a second machine, can serve as that address is **not yet tested** |
+| The bootstrap node | Running nodes carry on. No new node can join | A second node that can serve as a start address. **It must hold the chain from its first block.** Tested on the test shard on 1 January 2027, on a chain whose validators were all bonded after genesis: a new node given a node that had itself joined from recent state as its start address downloaded everything and then failed with `no height-0 block is held and no genesis hash was learned`; the same new node given the original bootstrap address joined in 70 seconds. How to make a second node that holds the first block is not yet worked out |
 | One validator | The other two keep finalizing. Observed on the test shard on 1 January 2027 with equal weights and a fault tolerance threshold of 0.1 | Nothing needed for one. It must come back before a second fails |
 | The shard host | Every validator stops, so the shard stops. Observers elsewhere keep what they have and can still answer reads of it | Validators on different machines, so that no one machine holds two of three. This needs each validator to have its own key that is not public, and is the largest piece of work in this table |
 | A remote node's machine | That node is gone until the machine returns. Nothing else is affected | More than one observer, on different machines, for whoever needs to read |
@@ -363,4 +363,5 @@ first.
 | 2027-01-01 | Requirement 20 checks the lower sampled block on the other machine | Review by Codex: 121 synthetic diverging histories passed the earlier wording | none |
 | 2027-01-01 | Requirement 13 records the retention settings in effect | The remote node ran with block collection on, the shard's nodes with it off | Fedora 44, Ubuntu 24.04 |
 | 2027-01-01 | "What can fail": roles of nodes and what removes each single point | The owner asked how to keep the shard reachable when one observer is off-line | none |
+| 2027-01-01 | A second start address must hold the chain from its first block | On the test shard a join through a node that had itself joined late failed after the download | none |
 | 2027-01-01 | A shard host is any machine running validators and there can be several; the agent's machine as a separate point of failure; the open question of a replacement agent | The owner pointed out that the text read as if a shard had one host, and asked for a backup of the agent | none |
