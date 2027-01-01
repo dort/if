@@ -5,6 +5,7 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PATH = Path(__file__).resolve().parents[1] / "shard" / "rehearsal" / "genesis_files.py"
 KEY = "04" + "AB" * 64
@@ -78,39 +79,187 @@ class NodeIdTests(unittest.TestCase):
             self.node_id(LINE % ID + LINE % ("a" * 40))
 
 
+def address(key):
+    return "addr-" + key[2:4]
+
+
 class FilesTests(unittest.TestCase):
     def setUp(self):
-        self.write = load().write_genesis_files
+        self.module = load()
+        self.write = self.module.write_genesis_files
 
     def test_three_validators_are_bonded_and_four_vaults_funded(self):
         root = keys_dir()
-        self.write(root, lambda key: "addr-" + key[2:4])
-        bonds = (root / "bonds.txt").read_text().splitlines()
+        self.write(root, address)
+        bonds = (root / "genesis" / "bonds.txt").read_text().splitlines()
         self.assertEqual([line[2:4] for line in bonds], ["01", "02", "03"])
-        wallets = (root / "wallets.txt").read_text().splitlines()
+        wallets = (root / "genesis" / "wallets.txt").read_text().splitlines()
         self.assertEqual([line.split(",")[0] for line in wallets],
                          ["addr-01", "addr-02", "addr-03", "addr-04"])
         self.assertTrue(all(line.split(",")[1].isdigit() for line in wallets))
 
     def test_the_bootstrap_key_is_neither_bonded_nor_funded(self):
         root = keys_dir()
-        self.write(root, lambda key: "addr-" + key[2:4])
-        self.assertNotIn("0400", (root / "bonds.txt").read_text())
-        self.assertNotIn("addr-00", (root / "wallets.txt").read_text())
+        self.write(root, address)
+        self.assertNotIn("0400", (root / "genesis" / "bonds.txt").read_text())
+        self.assertNotIn("addr-00", (root / "genesis" / "wallets.txt").read_text())
 
     def test_a_missing_key_is_refused_and_nothing_is_written(self):
         root = keys_dir(("boot", "validator1", "validator2", "wallet"))
         with self.assertRaises(FileNotFoundError):
-            self.write(root, lambda key: "addr")
-        self.assertFalse((root / "bonds.txt").exists())
-        self.assertFalse((root / "wallets.txt").exists())
+            self.write(root, address)
+        self.assertFalse((root / "genesis").exists())
 
     def test_existing_files_are_not_replaced(self):
         root = keys_dir()
-        (root / "bonds.txt").write_text("kept\n")
+        self.write(root, address)
+        before = (root / "genesis" / "bonds.txt").read_text()
         with self.assertRaises(FileExistsError):
-            self.write(root, lambda key: "addr")
-        self.assertEqual((root / "bonds.txt").read_text(), "kept\n")
+            self.write(root, lambda key: "other")
+        self.assertEqual((root / "genesis" / "bonds.txt").read_text(), before)
+
+    def test_an_interruption_between_the_two_files_leaves_no_genesis(self):
+        root = keys_dir()
+        calls = []
+
+        def failing(key):
+            calls.append(key)
+            if len(calls) == 4:
+                raise OSError("interrupted")
+            return address(key)
+        with self.assertRaises(OSError):
+            self.write(root, failing)
+        self.assertFalse((root / "genesis").exists())
+        self.write(root, address)
+        self.assertIsNone(self.module.genesis_problem(root, address))
+
+    def test_an_interrupted_write_of_the_second_file_leaves_no_genesis(self):
+        root = keys_dir()
+        real = Path.write_text
+        written = []
+
+        def write_text(path, text, *args, **kwargs):
+            written.append(path.name)
+            if len(written) == 2:
+                raise OSError("disk full")
+            return real(path, text, *args, **kwargs)
+        with patch.object(Path, "write_text", write_text):
+            with self.assertRaises(OSError):
+                self.write(root, address)
+        self.assertFalse((root / "genesis").exists())
+        self.write(root, address)
+        self.assertIsNone(self.module.genesis_problem(root, address))
+
+
+class VerifyTests(unittest.TestCase):
+    def setUp(self):
+        self.module = load()
+        self.root = keys_dir()
+        self.module.write_genesis_files(self.root, address)
+        self.problem = lambda: self.module.genesis_problem(self.root, address)
+
+    def test_files_that_match_the_keys_are_accepted(self):
+        self.assertIsNone(self.problem())
+
+    def test_a_missing_wallets_file_is_refused(self):
+        (self.root / "genesis" / "wallets.txt").unlink()
+        self.assertIn("wallets.txt", self.problem())
+
+    def test_an_empty_bonds_file_is_refused(self):
+        (self.root / "genesis" / "bonds.txt").write_text("")
+        self.assertIn("bonds.txt", self.problem())
+
+    def test_a_changed_validator_key_is_refused(self):
+        (self.root / "validator2" / "f1r3fly.pub.hex").write_text("04" + "EE" * 64)
+        self.assertIn("bonds.txt", self.problem())
+
+    def test_a_changed_wallet_key_is_refused(self):
+        (self.root / "wallet" / "f1r3fly.pub.hex").write_text("04" + "EE" * 64)
+        self.assertIn("wallets.txt", self.problem())
+
+    def test_no_genesis_folder_is_refused(self):
+        self.assertIn("genesis", self.module.genesis_problem(keys_dir(), address))
+
+
+class Result:
+    def __init__(self, returncode, stdout=""):
+        self.returncode, self.stdout = returncode, stdout
+
+
+class ChainDataTests(unittest.TestCase):
+    """Whether a chain's volumes exist decides between making a genesis and refusing."""
+    def setUp(self):
+        self.module = load()
+
+    def decide(self, listing, genesis):
+        root = keys_dir()
+        if genesis:
+            self.module.write_genesis_files(root, address)
+        return self.module.genesis_step(root, lambda command: listing)
+
+    def test_no_volumes_and_no_genesis_means_make(self):
+        self.assertEqual(self.decide(Result(0, ""), False), "make")
+
+    def test_no_volumes_and_a_genesis_means_reuse(self):
+        self.assertEqual(self.decide(Result(0, ""), True), "reuse")
+
+    def test_volumes_and_a_genesis_mean_reuse(self):
+        self.assertEqual(self.decide(Result(0, "if-rehearsal_boot-data\n"), True), "reuse")
+
+    def test_bootstrap_data_without_a_genesis_is_refused(self):
+        with self.assertRaises(RuntimeError):
+            self.decide(Result(0, "if-rehearsal_boot-data\n"), False)
+
+    def test_one_surviving_validator_volume_without_a_genesis_is_refused(self):
+        with self.assertRaises(RuntimeError):
+            self.decide(Result(0, "if-rehearsal_validator2-data\n"), False)
+
+    def test_a_surviving_queue_volume_without_a_genesis_is_refused(self):
+        with self.assertRaises(RuntimeError):
+            self.decide(Result(0, "if-rehearsal_deploy-queue1-data\n"), False)
+
+    def test_a_failed_inventory_is_refused_whatever_it_printed(self):
+        for listing in (Result(2, ""), Result(1, "if-rehearsal_boot-data\n")):
+            with self.assertRaises(RuntimeError):
+                self.decide(listing, False)
+            with self.assertRaises(RuntimeError):
+                self.decide(listing, True)
+
+    def test_the_inventory_asks_for_the_project_s_volumes(self):
+        asked = []
+        self.module.genesis_step(keys_dir(), lambda command: asked.append(command) or Result(0, ""))
+        self.assertIn("label=com.docker.compose.project=if-rehearsal", asked[0])
+
+
+class WaitForNodeIdTests(unittest.TestCase):
+    """The identity is accepted only from a log command that succeeded."""
+    def setUp(self):
+        self.wait = load().wait_for_node_id
+
+    def run_with(self, results):
+        results = list(results)
+        slept = []
+        found = self.wait(lambda command: results.pop(0) if len(results) > 1 else results[0],
+                          ["logs"], deadline=9, pause=3, sleep=slept.append)
+        return found, slept
+
+    def test_the_identity_is_returned_once_printed(self):
+        found, slept = self.run_with([Result(0, ""), Result(0, LINE % ID)])
+        self.assertEqual((found, slept), (ID, [3]))
+
+    def test_output_of_a_failed_log_command_is_not_used(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.run_with([Result(1, LINE % ID)])
+        self.assertIn("failed", str(caught.exception))
+
+    def test_an_identity_never_printed_is_refused_after_the_deadline(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.run_with([Result(0, "")])
+        self.assertIn("did not print", str(caught.exception))
+
+    def test_conflicting_identities_are_refused_at_once(self):
+        with self.assertRaises(ValueError):
+            self.run_with([Result(0, LINE % ID + LINE % ("a" * 40))])
 
 
 if __name__ == "__main__":

@@ -105,6 +105,27 @@ def inspected(names=SERVICES, networks=("if-rehearsal",), running=True):
              "NetworkSettings": {"Networks": {n: {} for n in networks}}} for name in names]
 
 
+class ResolvedCommandTests(unittest.TestCase):
+    """The resolved document is accepted only from a command that succeeded."""
+    def setUp(self):
+        self.problem = load().problem_from_command
+
+    def result(self, returncode, spec):
+        import json
+        return lambda command: type("R", (), {"returncode": returncode, "stdout": json.dumps(spec)})()
+
+    def test_a_good_document_from_a_successful_command_is_accepted(self):
+        self.assertIsNone(self.problem(self.result(0, document()), ["config"]))
+
+    def test_a_good_document_from_a_failed_command_is_refused(self):
+        self.assertIn("failed", self.problem(self.result(1, document()), ["config"]))
+
+    def test_a_bad_document_from_a_successful_command_is_refused(self):
+        spec = document()
+        spec["name"] = "docker"
+        self.assertIn("project", self.problem(self.result(0, spec), ["config"]))
+
+
 class RehearsalRunningTests(unittest.TestCase):
     """What `docker inspect` reports for the started containers."""
     def setUp(self):

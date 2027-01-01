@@ -1,11 +1,14 @@
 """Refuse to start the rehearsal chain unless it is on its own network and nothing else.
 
-Reads the resolved Compose document (`docker compose config --format json`) on
-standard input. Prints nothing about the configuration. Exits non-zero with one
-line naming what is wrong.
+    check_config.py -- COMMAND...   run COMMAND, which prints the resolved Compose
+                                    document (`docker compose ... config --format json`)
+    check_config.py --running       ask Docker about the started containers
 
-With --running it reads nothing from standard input. It asks Docker, after a
-start, for the project's containers and refuses unless they are exactly the
+Prints nothing about the configuration. Exits non-zero with one line naming
+what is wrong. A command that fails is itself what is wrong: its output is
+not read.
+
+With --running it asks Docker, after a start, for the project's containers and refuses unless they are exactly the
 expected services, each once, running, and attached to the chain's network
 alone.
 
@@ -54,6 +57,14 @@ def problem_in_text(text):
     if not isinstance(spec, dict):
         return "no resolved configuration was read: docker compose config printed none"
     return problem(spec)
+
+
+def problem_from_command(run, command):
+    """The same for the document that `command` prints. Output of a command that failed is not used."""
+    resolved = run(command)
+    if resolved.returncode != 0:
+        return "resolving the configuration failed"
+    return problem_in_text(resolved.stdout)
 
 
 def running_problem(containers):
@@ -115,13 +126,18 @@ def running_problem_from_docker(run):
     return None
 
 
+def run(command):
+    return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--running"]:
-        found = running_problem_from_docker(
-            lambda command: subprocess.run(command, capture_output=True, text=True))
+        found = running_problem_from_docker(run)
         if found:
             sys.exit(found + ". Stop the chain with: shard/rehearsal/up.sh down")
-    else:
-        found = problem_in_text(sys.stdin.read())
+    elif sys.argv[1:2] == ["--"] and len(sys.argv) > 2:
+        found = problem_from_command(run, sys.argv[2:])
         if found:
             sys.exit(found + ". Not started.")
+    else:
+        sys.exit(__doc__)

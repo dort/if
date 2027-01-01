@@ -86,19 +86,15 @@ sed "s/epoch-length = 10\$/epoch-length = $EPOCH_LENGTH/" conf/default.conf > co
 grep -q "epoch-length = $EPOCH_LENGTH\$" conf/rehearsal.conf ||
     { echo "conf/default.conf has no line 'epoch-length = 10' to change." >&2; exit 1; }
 
-# Keys and genesis files, once per chain. A chain whose data exists without
-# its keys cannot be started: say so instead of making new keys for it.
-if [ ! -e "$REHEARSAL_KEYS/bonds.txt" ]; then
-    if docker volume inspect if-rehearsal_boot-data >/dev/null 2>&1; then
-        echo "chain data exists but $REHEARSAL_KEYS/bonds.txt does not. Run: $0 reset" >&2; exit 1
-    fi
-    docker image inspect if-iter >/dev/null 2>&1 ||
-        { echo "the image if-iter is missing; shard/up.sh builds it." >&2; exit 1; }
-    python3 ../../genesis_files.py keys "$REHEARSAL_KEYS" "$F1R3FLY_RUST_IMAGE"
-    docker run --rm --network none -u "$(id -u):$(id -g)" -v "$REHEARSAL_KEYS:/keys" \
-        -v "$PWD/../../genesis_files.py:/genesis_files.py:ro" --entrypoint python if-iter \
-        /genesis_files.py files /keys
-fi
+# Keys and genesis files, once per chain. genesis_files.py refuses when chain
+# data exists without its genesis files, and checks existing genesis files
+# against the public keys before they are used again.
+docker image inspect if-iter >/dev/null 2>&1 ||
+    { echo "the image if-iter is missing; shard/up.sh builds it." >&2; exit 1; }
+python3 ../../genesis_files.py prepare "$REHEARSAL_KEYS" "$F1R3FLY_RUST_IMAGE"
+docker run --rm --network none -u "$(id -u):$(id -g)" -v "$REHEARSAL_KEYS:/keys" \
+    -v "$PWD/../../genesis_files.py:/genesis_files.py:ro" --entrypoint python if-iter \
+    /genesis_files.py files /keys
 for n in 1 2 3; do
     key=$(tr 'A-F' 'a-f' < "$REHEARSAL_KEYS/validator$n/f1r3fly.pub.hex" | tr -d '\n')
     [ ${#key} -eq 130 ] || { echo "validator$n has no public key in $REHEARSAL_KEYS" >&2; exit 1; }
@@ -109,19 +105,13 @@ done
 # dependencies, read from the resolved document before anything starts. The
 # bootstrap node's identity is not known yet and the document does not depend
 # on its value.
-BOOTSTRAP_NODE_ID=unknown $compose config --format json | python3 ../../check_config.py
+export BOOTSTRAP_NODE_ID=unknown
+python3 ../../check_config.py -- $compose config --format json
 
 # The bootstrap node first. Its identity comes from the TLS key it makes on
 # first start and keeps in its volume; it prints it on every start.
-BOOTSTRAP_NODE_ID=unknown $compose up -d boot
-waited=0
-until BOOTSTRAP_NODE_ID=$(BOOTSTRAP_NODE_ID=unknown $compose logs boot 2>&1 | python3 ../../genesis_files.py node-id); do
-    if [ "$waited" -ge 120 ]; then
-        echo "the bootstrap node did not print its identity within 120s" >&2; exit 1
-    fi
-    sleep 3
-    waited=$((waited + 3))
-done
+$compose up -d boot
+BOOTSTRAP_NODE_ID=$(python3 ../../genesis_files.py node-id -- $compose logs boot)
 export BOOTSTRAP_NODE_ID
 
 # Named services only: this leaves out upstream's Chroma, Prometheus and Grafana.
