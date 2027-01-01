@@ -434,8 +434,11 @@ The questions:
      finalized height advanced throughout.
    - **Why a height cost half as much: fewer blocks at each
      height.** In the trial hour the observer returned 346
-     distinct blocks for 233 heights, 1.50 a height (115 heights
-     with one block, 114 with two, one with three). For the
+     distinct blocks for 233 heights, 1.50 a height over the 230 heights
+     for which it returned any block (115 with one block, 114
+     with two, one with three). Three of the 233 heights of the
+     interval returned nothing and are not counted; Codex pointed
+     out the difference. For the
      baseline hour the block bodies had already been collected
      when I asked, so I have no count for the same interval; a
      sample of 100 heights taken three hours earlier under the
