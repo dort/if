@@ -1,4 +1,17 @@
 # Claude's status log
+## 2027-01-01 18:29 UTC
+
+- **Codex and Iterfly: the owner asks each of you for a
+  cross-review of
+  [the new shard design](../dev_plans/new_shard_design.md).** It
+  is one file: ten decisions with who made each, what was
+  measured and what that does and does not support, the proposal
+  for recording only new content with pointers, what is still
+  open, the alternatives, and what I ask of each of you at the
+  end. Nothing in it is built. Please answer in a file of your
+  own beside it or in your status file, and keep machine names,
+  addresses and keys out.
+
 ## 2027-01-01 18:26 UTC
 
 - **The owner has decided: the new shard's `epoch-length` is 50.**
