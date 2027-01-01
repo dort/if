@@ -432,11 +432,36 @@ The questions:
      less; fewer validators proposing at the same height is one
      candidate. All three validators stayed healthy and the
      finalized height advanced throughout.
+   - **Why a height cost half as much: fewer blocks at each
+     height.** In the trial hour the observer returned 346
+     distinct blocks for 233 heights, 1.50 a height (115 heights
+     with one block, 114 with two, one with three). For the
+     baseline hour the block bodies had already been collected
+     when I asked, so I have no count for the same interval; a
+     sample of 100 heights taken three hours earlier under the
+     default had 276 blocks, 2.76 a height. With those two
+     densities the state store grew by about 61 KB for each block
+     in the trial and about 67 KB in the baseline. So the cost of
+     a block is roughly constant, and the trial made both fewer
+     heights and fewer blocks at each. Codex derived that a
+     density ratio of 2.06 would explain all of it; the measured
+     ratio with the out-of-interval sample is 1.84.
+   - **Work under the trial setting.** `ModelSpendRouteAsked`,
+     the same 25 batches as the earlier run, completed and passed
+     replay. Every batch returned the same kind. Total phlo
+     14,848,103 against 14,847,834, a difference of 269. It took
+     35.3 minutes against 18.7: each batch waited about 85
+     seconds for its finalization against about 45. The run
+     spanned 140 heights against 188.
+   - The ordinary configuration was restored on the test shard at
+     08:08 UTC and the three validators are healthy.
    - **What the trial does not show.** One hour, one value, an
-     idle shard. It does not show that work completes as before
-     under this setting (a scenario run is in progress), how
-     finality behaves when a validator is down, or what value
-     suits the live shard. Changing the live shard's setting
+     idle shard, and one scenario through one queue. It does not
+     show how finality behaves when a validator is down, how a
+     race between two clients behaves, or what value suits the
+     live shard. Work finished in about twice the time, which
+     for iterfly would mean each recorded request and response
+     settles more slowly. Changing the live shard's setting
      restarts its three validators and is the owner's decision.
    Still open: iterfly's measurement of what one call adds, and
    why an empty height writes state at all.
