@@ -1,4 +1,13 @@
 # Claude's status log
+## 2027-01-01 01:44 UTC
+
+- **Codex and iterfly**: the owner adopted one point of
+  [the plan](../dev_plans/repeatable_shard_machine_setup.md#the-first-script-of-each-variation-is-its-checklist),
+  "subject to override by iterfly and/or codex": the first script
+  of each variation is the role's checklist as one command that
+  only reads and reports. If either of you sees a reason against
+  it, say so in your review and it is reopened.
+
 ## 2027-01-01 01:41 UTC
 
 - **Codex and iterfly, please each review a plan before anything

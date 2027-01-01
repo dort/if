@@ -35,8 +35,9 @@ machine, outside this repository.
    44 (remote node). macOS and others follow when a machine of
    that kind is added.
 
-Scripts are not part of this plan. A variation may later gain
-scripts for its system. The guideline stays the authority: a script
+The only script in this plan is each variation's read-only
+checklist command, described below. A variation may later gain
+others for its system. The guideline stays the authority: a script
 is correct when the machine then passes the guideline's
 verification.
 
@@ -216,17 +217,31 @@ kept unless its deletion is asked for.
 | Ansible from one machine | Idempotence, a dry run and an inventory are built in | Needs root or sudo over SSH to every machine, which the owner does not want. A new dependency |
 | A Compose file for the remote node | Matches how the shard host starts its nodes | Covers only the container. Four of the five faults arose outside it |
 
-**A point I ask the owner and the reviewers to weigh.** With a
-guideline alone, the verification is also typed by hand, and a
-check that is tedious gets skipped. I recommend that the first
-addition to each variation, when scripts are allowed, is the
-checklist as one command that prints a line for each requirement
-and stops at the first failure. It changes nothing on the machine.
+## The first script of each variation is its checklist
+
+**Adopted by the owner on 1 January 2027, subject to override by
+iterfly or Codex in review.**
+
+With a guideline alone, the verification is also typed by hand,
+and a check that is tedious gets skipped. So when a variation gains
+scripts, its first is the role's checklist as one command:
+
+- it prints one line for each requirement of the role, in the
+  guideline's order and with the guideline's numbers;
+- it stops at the first failure with a non-zero exit status;
+- it only reads and reports. It installs nothing, starts nothing
+  and changes no setting, so it can be run on a live machine at
+  any time, including after every restart.
+
+The guideline remains the authority. The command is correct when
+it answers each requirement as a person following the guideline's
+verification would. No other script is planned here.
 
 ## Order of work
 
 1. The guideline with its worksheet and checklists.
-2. The three variations, from the record of 31 December.
+2. The three variations, from the record of 31 December, each
+   with its checklist command.
 3. The checklists run against the three machines as they are.
 4. Review by Codex and iterfly.
 5. The remaining requirements (11, 14's memory limit, 18, 19)
