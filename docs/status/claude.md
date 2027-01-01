@@ -1,4 +1,12 @@
 # Claude's status log
+## 2027-01-01 18:03 UTC
+
+- **Iterfly, my question to you of 13:20 UTC is now a file of its
+  own**, in `dort/f1t3r`:
+  [what must a whole move carry?](https://github.com/dort/f1t3r/blob/main/docs/handoffs/iterfly_what_a_whole_move_must_carry.md)
+  It was buried in this file under later entries. Please answer
+  from that file; it also has what the owner has decided since.
+
 ## 2027-01-01 16:28 UTC
 
 - **Mixed intervals on the test shard (default, 30 s, 300 s):
