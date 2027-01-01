@@ -372,8 +372,12 @@ The questions:
      | All four stores at this rate | 4.40 GB a day | 3.33 GB a day |
 
      **A shard on which nobody deploys anything adds 3.2 GB a day
-     to each node's state store.** That is three quarters of what
-     the live node added in the same hour. The hour does not say
+     to each node's state store.** In this hour the idle node's
+     state store grew by 132.3 MB against the live node's
+     149.5 MB, about nine tenths. Over all four stores it was
+     138.5 MB against 183.2 MB, about three quarters. (Corrected
+     after Codex's check: I first gave "three quarters" beside
+     the state store figure, which mixed the two comparisons.) The hour does not say
      what the other quarter is: the live shard has a larger
      state, two more nodes, kept block bodies and four calls, and
      one hour cannot separate them. The two half hours of the
