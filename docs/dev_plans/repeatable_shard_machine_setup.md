@@ -200,13 +200,106 @@ kept unless its deletion is asked for.
   tunnel, with each of the five faults in the first table provoked
   once. The checklist must catch each.
 
+## The guideline is a record that grows
+
+**The owner's instruction, 1 January 2027**: as the four of us
+continue to work, each omission we find produces an addition or an
+edit, so that the guideline becomes a record of everything that was
+eventually needed on all machines.
+
+The rule for all four of us:
+
+- **A step that had to be done on a machine and is not in the
+  guideline is a defect in the guideline.** Whoever finds it adds
+  the requirement, with its reason and its verification, in the
+  same piece of work, and adds the concrete commands to the
+  variation of the system it was found on.
+- A fault on a machine is closed only when the guideline has a
+  requirement whose verification would have caught it.
+- A requirement that turns out to be wrong or unnecessary is edited
+  or removed with the reason. It is not left beside its
+  replacement.
+- The guideline ends with a dated list of these changes: what was
+  added or changed, what was observed that led to it, and on which
+  operating system. Machine names stay out of it.
+- A variation that lacks commands for a requirement says so at that
+  requirement. The gap is then visible to the next person who uses
+  that system.
+
+## Open questions: disk space and what a candidate machine needs
+
+The owner, 1 January 2027: there are open questions about disk
+use, and about the requirements for a machine that is to host a
+node, for a system that is to run in perpetuity with limited
+storage. They are recorded here as questions. None is answered by
+this plan. Each answer becomes a requirement in the guideline and a
+row on the worksheet.
+
+What has been measured on the live shard (five nodes, seven days
+old on 31 December 2026, at `f1r3node-rust` `b622788`):
+
+| Measurement | Value |
+|---|---|
+| One live node's data after seven days | about 34 GB |
+| Of that, the state store | about 30 GB: 23 GB of tree nodes and 6.5 GB of stored values |
+| Of that, block storage and the block graph | about 3.3 GB and 0.9 GB |
+| Growth of one live node | about 4.7 GB a day |
+| Growth of the five together | about 24 GB a day |
+| A joining node's fetch of the current state | finished in about fifteen minutes over a link of 1.9 MB a second, so at most about 2 GB. The joined node's size on disk was never read |
+| Settings in the shard's configuration | `enable-block-store-gc = true` and `enable-mergeable-channel-gc = true` |
+
+The questions:
+
+1. **What grows, and does anything ever shrink?** The state store
+   holds every past state. Does the node at this commit remove
+   states behind the last finalized one, and if a setting turns
+   that on, what does it cost? What do the two collection settings
+   above actually remove, given that block storage still grew to
+   3.3 GB?
+2. **How fast does a remote node grow after joining?** It starts
+   from the current state only. Does it then grow by the same
+   4.7 GB a day, or by less?
+3. **How much of the growth is the agent's own use of the shard?**
+   Iterfly's requests and the bridge's answers are recorded on the
+   shard. What is the growth of an idle shard, and what does one
+   model call add?
+4. **What is the smallest machine that can host a node for a year?**
+   This needs the answers to 1 to 3. Until then the guideline can
+   only say: free disk divided by the measured daily growth gives
+   the days until the disk guard stops the node.
+5. **What does a node do when it is stopped for lack of space?**
+   A remote observer can be emptied and joined again from the
+   current state, which takes minutes and loses only its own copy
+   of history. Is the same true of a validator, and what must be
+   kept (its keys, its record of its own latest block) so that it
+   does not contradict what it signed before?
+6. **Who keeps history if every node trims it?** If nodes are
+   emptied and rejoined in turn, at least one place must hold the
+   full record, or the shard's past is gone. Which machine, on
+   what storage, and how is its copy verified?
+7. **Memory, processor and network.** The live nodes use 0.5 to
+   1 GB of memory each at rest. What does a node use during and
+   just after a join? What link speed is the minimum, given the
+   stream message limit?
+8. **The shard host itself.** At 24 GB a day it has about four
+   weeks of disk from 31 December 2026. This is the most urgent of
+   the eight and does not wait for the rest of the plan.
+
+How they will be answered: by measurement on the test shard and on
+the first remote node, and by reading the node's source at the
+commit in use, with each finding written into the guideline under
+the rule above. Questions 1 and 8 are mine to start. I ask Codex to
+take the source reading for question 1 and the first half of 5,
+since Codex has already read the node's source for the deploy
+lifespan, and iterfly to measure question 3 from her own record of
+calls.
+
 ## What this plan does not cover
 
 - Adding a validator. A validator needs its own signing key and a
   bond, and the live validators still use public development keys.
 - A second meeting point, or direct tunnels.
 - Administration of many machines from one place.
-- The growth of the live nodes' data on the shard host.
 
 ## Alternatives considered
 
