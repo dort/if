@@ -558,7 +558,7 @@ The questions:
        **With an epoch of 1,000 the state store's two files did
        not grow by a byte in thirty minutes and 286 heights**,
        nor in the two minutes after. With an epoch of 10 they
-       grew by 17.4 MB over the same number of heights. No epoch
+       grew by 17.4 MB over the same time and a similar number of heights (278 against 286). No epoch
        boundary fell inside the second chain's half hour (its
        first is at height 1,000), and about 28 fell inside the
        first's. So on an idle shard the state store grows at

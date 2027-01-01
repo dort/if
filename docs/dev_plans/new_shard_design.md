@@ -91,14 +91,22 @@ Proposed, for review and not yet designed in detail:
   of the whole body** those pieces produce when put together.
 - The bridge assembles the body from the pieces, checks it
   against the hash, and sends it only if they agree. A pointer
-  that cannot be resolved, or a hash that does not match, is an
-  answered refusal and never a call.
+  that cannot be resolved, or a hash that does not match, is
+  never a call. It becomes an answered refusal only for an
+  attempt that a **complete** scan of settled records has shown
+  to be new; while the scan is incomplete the attempt is held,
+  and an earlier answer or an uncertain call for that attempt
+  stands as it is (Codex's review, below).
 - When the agent trims its history, the next request simply lists
   fewer pointers. The trimmed pieces stay on the chain. That also
   gives what iterfly asked for in her answer: what was in view at
   each turn is exactly that turn's list.
-- The kept log without repetition (decision 7) is then the
-  sequence of pieces in the order they first appear.
+- The kept log without repetition (decision 7) is built from the
+  pieces in order of occurrence, each with its time, attempt,
+  route and the link from a response to its request. First
+  appearance alone is not enough: it would drop a final answer
+  never sent back in a prompt, and would merge two real inputs
+  that happen to have the same text (both reviews, below).
 
 What must stay true, from the present design: the provider
 receives exactly the bytes the agent intended and signed for; a
@@ -200,6 +208,18 @@ the body digest with the route as the key that prevents a saved
 call being made twice. Almost nothing changes in her files; the
 work is in the bridge.
 
+**The attempt stays the identity of a call (Codex, after
+iterfly's proposal).** Route and digest alone cannot be the key.
+In Codex's probe, which I ran from clean exports with the same
+result, two different attempts in one session had the same bytes
+on the same route and rightly got two answers, while a second
+request for the same attempt with changed bytes was rejected. A
+key of route and digest would have merged the two attempts and
+let the changed one through. So: one durable claim for each
+session and attempt, across routes, as now; and on any reuse of
+that pair the route and the digest are checked and a difference
+never grants a new call.
+
 **The kept log (both).** First appearance alone would miss a
 final answer never sent back in a prompt, and equal text can be
 two real inputs. The log keeps order, time, attempt, route and
@@ -228,7 +248,10 @@ heights after leaving.
 
 **Decisions 8, 9 and 10, as iterfly means them.** 8: the new
 shard's record of which instance holds the keys and the relay
-decides who may act. 9: the queue file also carries her queue of
+decides who may act; and when a returning archive is reconciled,
+the merge of its promises-ledger entries is decided jointly by
+the owner and iterfly, since two writers to that ledger are what
+she refuses. 9: the queue file also carries her queue of
 reviews owed. 10: all six checks, not only the first, and the
 rehearsal proves the checks themselves.
 
