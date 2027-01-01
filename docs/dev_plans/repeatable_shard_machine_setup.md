@@ -346,24 +346,49 @@ The questions:
      2.7 blocks at each height, whether or not anyone deployed
      anything. In the last 100 heights the live shard carried two
      user deploys and the test shard none.
-   - Each height adds about 0.2 MB to the state store on both.
-     The test shard is idle except for short scenario runs, and
-     grows at four fifths of the live shard's rate for each
-     height. So iterfly's calls account for at most a fifth of
-     the growth, and the figure is probably smaller, since the
-     two shards also differ in age.
+   - Averaged over each shard's whole life, a height has added
+     about 0.2 MB to the state store on both.
+   - **Withdrawn after Codex's review**: I concluded from these
+     two averages that iterfly's calls account for at most a
+     fifth of the growth. The averages divide sizes accumulated
+     over different ages, histories and retention settings by
+     lifetime heights. Their difference bounds nothing. What the
+     table does show is that a shard with almost no user deploys
+     still grows by gigabytes a day.
+   - The measurement that can separate the two is under way:
+     the same validator on each shard, equal intervals, no
+     scenario running on the test shard, sizes of each store and
+     heights at both ends. First snapshot 05:27:37 UTC on
+     1 January 2027.
    - Block storage shows the one retention setting that differs:
      3.55 GB on the live shard, where block collection is off,
      against 0.02 GB on the test shard, where it is on. That is
      the first observation on a node of what Codex read in the
      source.
-   - The nodes have `heartbeat { enabled = true }`. I have not
-     read what the heartbeat does at this commit. If it is what
-     makes validators propose when there is nothing to propose,
-     then its interval sets the shard's disk growth, and it is
-     the first thing to examine for questions 4 and 8.
-   Still open: iterfly's own measurement of what one call adds,
-   which would turn "at most a fifth" into a number.
+   - **Why an idle shard makes blocks**, from Codex's reading of
+     the source in
+     [why an idle shard proposes blocks](https://github.com/dort/f1t3r/blob/main/docs/handoffs/claude_shard_heartbeat_by_codex.md),
+     not yet varied on a node. The three validators run a
+     heartbeat loop that checks every 3 seconds
+     (`casper.heartbeat.check-interval`). When the last finalized
+     block and the validator's own last block are both older than
+     `stale-recovery-min-interval` (unset here, so one and a half
+     checks, 4.5 seconds), the validator proposes, with or
+     without deploys. The next check after 4.5 seconds is at 6.
+     Each validator decides for itself, so several propose at one
+     height. That matches the measured 5.5 seconds and 2.7 blocks.
+   - An empty block still runs one system deploy that closes the
+     block in the proof-of-stake contract. Neither the source nor
+     these measurements yet explain 0.2 MB of state for it.
+   - The setting to vary in a trial is
+     `stale-recovery-min-interval` alone, above two checks and
+     the same on all validators. Raising the cooldown does not
+     slow idle proposals. Changing the check interval also changes
+     an execution time budget. Slower blocks can delay finality,
+     and no safe value for the live shard follows from an idle
+     trial alone.
+   Still open: the matched-interval numbers, iterfly's measurement
+   of what one call adds, and the trial itself.
 4. **What is the smallest machine that can host a node for a year?**
    This needs the answers to 1 to 3. Until then the guideline can
    only say: free disk divided by the measured daily growth gives
