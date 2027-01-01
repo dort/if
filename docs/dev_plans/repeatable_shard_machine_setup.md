@@ -514,9 +514,27 @@ The questions:
        tree's file by 336 KB. So every deploy waits one interval
        for finality when all validators share a long interval.
      - **Mixed: one validator at the default, one at 30 seconds,
-       one at 300 seconds**, from 16:01. The first marker
-       finalized in 40 seconds, as at the default. The idle
-       measurement is in progress.
+       one at 300 seconds**, from 16:01. Three markers finalized
+       in 40.0, 42.0 and 42.2 seconds, as at the default (26 to
+       44). In 23 minutes: 252 heights, still one every 5.6
+       seconds, because the default validator sets the pace of
+       heights; but **1.09 blocks a height** where the default
+       has about 2.8. Of 109 blocks in the last 100 heights the
+       default validator made 87, the 30-second one 18 and the
+       300-second one 4. So about 700 blocks an hour against
+       about 1,970, with the same time to finality.
+     - What the two trials say together: a deploy is final once a
+       second validator has built on its block, so the time to
+       finality follows the **second quickest** validator, and
+       the number of blocks follows the sum of all their rates.
+       One quick validator and one at 30 seconds finalized as
+       fast as three quick ones.
+     - Because heights still come every 5.6 seconds in the mixed
+       arrangement, the number of epoch changes is unchanged.
+       Whether those, or the blocks, carry the cost is being
+       measured next: two fresh chains at the default interval,
+       one with an epoch of 10 heights and one with 1,000,
+       thirty idle minutes each.
    - **What the trials do not show.** One value, short intervals,
      an idle shard, and one scenario through one queue with all
      validators up. They do not show work with a validator down,
