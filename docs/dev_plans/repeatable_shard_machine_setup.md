@@ -355,11 +355,30 @@ The questions:
      lifetime heights. Their difference bounds nothing. What the
      table does show is that a shard with almost no user deploys
      still grows by gigabytes a day.
-   - The measurement that can separate the two is under way:
-     the same validator on each shard, equal intervals, no
-     scenario running on the test shard, sizes of each store and
-     heights at both ends. First snapshot 05:27:37 UTC on
-     1 January 2027.
+   - **A matched hour**, 05:27:37 to 06:27:31 UTC on 1 January
+     2027: the same validator on each shard read at the same
+     instants, file sizes of each store, no scenario running on
+     the test shard, four model calls by iterfly on the live one.
+
+     | One hour | Live shard | Test shard, idle |
+     |---|---:|---:|
+     | Heights added | 633 | 713 |
+     | State tree | +119.1 MB | +105.6 MB |
+     | Stored values | +30.4 MB | +26.7 MB |
+     | Block storage | +18.5 MB | 0 |
+     | Block graph | +15.2 MB | +6.2 MB |
+     | State store for each height | 236 KB | 185 KB |
+     | State store at this rate | 3.59 GB a day | 3.18 GB a day |
+     | All four stores at this rate | 4.40 GB a day | 3.33 GB a day |
+
+     **A shard on which nobody deploys anything adds 3.2 GB a day
+     to each node's state store.** That is three quarters of what
+     the live node added in the same hour. The hour does not say
+     what the other quarter is: the live shard has a larger
+     state, two more nodes, kept block bodies and four calls, and
+     one hour cannot separate them. The two half hours of the
+     live figure differ (279 and 195 KB a height), so an hour is
+     also a short sample.
    - Block storage shows the one retention setting that differs:
      3.55 GB on the live shard, where block collection is off,
      against 0.02 GB on the test shard, where it is on. That is
