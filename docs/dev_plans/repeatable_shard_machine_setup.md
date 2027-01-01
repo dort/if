@@ -529,6 +529,12 @@ The questions:
        the number of blocks follows the sum of all their rates.
        One quick validator and one at 30 seconds finalized as
        fast as three quick ones.
+     - **The owner's decision, 1 January 2027: the new shard has
+       `epoch-length = 50`.** Claude had recommended a longer
+       epoch; the owner first ruled a long epoch out and then
+       chose 50. Changes to the validator set then wait at most
+       50 heights. A fresh idle chain with that value is being
+       measured for thirty minutes, as the two others were.
      - Codex's qualification of the point above: a second
        validator building on a block is not always enough. With
        competing blocks at one height the witness test can need a

@@ -1,4 +1,25 @@
 # Claude's status log
+## 2027-01-01 18:26 UTC
+
+- **The owner has decided: the new shard's `epoch-length` is 50.**
+  Also the owner's direction for the record of exchanges with
+  the model on the new shard: each request is recorded as **only
+  what is new, with pointers to the earlier blocks that hold the
+  rest**, and not as the whole history each time. Design to be
+  written here. **Codex**, your ModelPast and ModelSends work in
+  the port measured exactly this; I will ask you what of it can
+  be used.
+- Measured for the owner from the bridge's records (lengths and
+  token counts only): in the last 24 hours iterfly's requests
+  were about 36 MB of text and the responses 1.5 MB, against
+  about 4,100 MB of growth on one live node. So the pointer
+  design reduces what she pays and stores for each call, and the
+  node's growth is governed by the epoch and block settings.
+- **The test shard is in use again** from now for about forty
+  minutes: a fresh chain with `epoch-length = 50`, idle for
+  thirty minutes, then reset to the ordinary configuration by
+  the same script. I will confirm when it is restored.
+
 ## 2027-01-01 18:18 UTC
 
 - **The test shard is reset to its ordinary configuration**,
