@@ -9,7 +9,14 @@ private worksheet. Every block here was run on one machine on
 
 **Missing**: requirement 1's installation and configuration of
 the tunnel (done by hand, not yet written here), requirement 4's
-commands, requirement 10, and the checklist command.
+commands, requirement 10, and the checklist command. **Not yet
+observed**: the node starting by itself after a boot; the guard
+stopping the node; the watchdog restoring a tunnel.
+
+The guard and watchdog scripts below are a second version,
+corrected after Codex's review. **The machine they were written
+from still runs the first version** until its owner replaces
+them.
 
 Each file is written one `echo` to a line. A terminal that indents
 pasted text breaks a here-document's end marker, and a pasted line
@@ -66,13 +73,16 @@ echo ' -p TUNNEL_ADDRESS:40400:40400 -p TUNNEL_ADDRESS:40404:40404 -p 127.0.0.1:
 echo ' -v observer-data:/var/lib/rnode:z -v /root/observer/observer.conf:/var/lib/rnode/rnode.conf:z \' >> $g
 echo ' -v $D/genesis/bonds.txt:/var/lib/rnode/genesis/bonds.txt:z \' >> $g
 echo ' -v $D/genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt:z $IMG --log-sink=stdout run \' >> $g
-echo ' --host=TUNNEL_ADDRESS --no-upnp --allow-private-addresses --heartbeat-disabled "--bootstrap=$B"' >> $g
+echo ' --host=TUNNEL_ADDRESS --no-upnp --allow-private-addresses --heartbeat-disabled \' >> $g
+echo ' --native-token-name=TOKEN_NAME --native-token-symbol=TOKEN_SYMBOL --native-token-decimals=TOKEN_DECIMALS "--bootstrap=$B"' >> $g
 chmod 700 $g; cat $g
 ```
 
-One `--add-host` for each of the shard's nodes. The node also
-needs the shard's three `--native-token-*` flags, as in
-`shard/upstream`'s compose file. On this system:
+One `--add-host` for each of the shard's nodes. The three
+`--native-token-*` values are the shard's own, from the worksheet;
+they are in the saved command so that a shard configured
+differently from upstream's defaults survives a recreation. On
+this system:
 
 - `--user root`: without it the node cannot write its data
   directory and exits.
@@ -90,7 +100,17 @@ docker ps --filter name=observer.f --format '{{.Names}} {{.Status}}'
 docker inspect -f 'memory {{.HostConfig.Memory}} logs {{.HostConfig.LogConfig.Config}}' observer.f
 docker inspect -f 'user {{.Config.User}} restart {{.HostConfig.RestartPolicy.Name}}' observer.f
 docker port observer.f
+docker inspect -f 'image {{.Config.Image}}' observer.f
+docker inspect -f '{{.HostConfig.ExtraHosts}}' observer.f
+docker inspect -f '{{range .Mounts}}{{.Source}} -> {{.Destination}} {{end}}' observer.f
+docker exec observer.f grep -n "stream-message\|gc\|pruning\|sweep" /var/lib/rnode/rnode.conf
 ```
+
+The image is the digest, every shard node has a host entry, the
+data is the named volume, and the configuration the node reads
+has the stream limit and the retention lines. History pruning
+and the cold sweep do not appear in the file and so have the
+node's built-in value, off.
 
 A join from the current state took 15 and 16 minutes on two days
 over a link of about 1.9 MB a second, for a state of at most
@@ -98,8 +118,18 @@ over a link of about 1.9 MB a second, for a state of at most
 `unhealthy` and the status port reports that no casper instance
 is available.
 
-To start again from the current state, which is quicker than
-catching up after many hours off-line:
+**To restart with its data** (after a stop by the guard once
+space has been freed, or after any stop):
+
+```sh
+docker start observer.f
+```
+
+**To start again from the current state.** This deletes the
+node's data and is for an observer only, never for a validator.
+It is quicker than catching up after many hours off-line: a node
+cut off for fifteen hours was still fetching the gap after an
+hour.
 
 ```sh
 docker stop observer.f && docker rm observer.f
@@ -121,11 +151,15 @@ Docker was installed and not enabled at boot on this machine.
 ```sh
 g=/usr/local/sbin/observer-disk-guard
 echo '#!/bin/sh' > $g
-echo 'free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)' >> $g
-echo '[ "$free" -ge FREE_DISK_THRESHOLD_GB ] && exit 0' >> $g
-echo 'docker ps -q --filter name=observer.f | grep -q . || exit 0' >> $g
-echo 'docker stop observer.f' >> $g
-echo 'logger -t observer-disk-guard "stopped observer.f at ${free}G free"' >> $g
+echo 'avail=$(df --output=avail -B1 / | tail -1 | tr -dc 0-9)' >> $g
+echo '[ -n "$avail" ] || { logger -t observer-disk-guard "could not read free space"; exit 2; }' >> $g
+echo '[ "$avail" -ge FREE_DISK_THRESHOLD_BYTES ] && exit 0' >> $g
+echo 'up=$(docker ps --filter "name=^/observer.f$" --format "{{.Names}}") || { logger -t observer-disk-guard "could not list containers"; exit 3; }' >> $g
+echo '[ "$up" = observer.f ] || exit 0' >> $g
+echo 'docker stop observer.f >/dev/null' >> $g
+echo 'if [ "$(docker inspect -f "{{.State.Running}}" observer.f)" = false ]' >> $g
+echo 'then logger -t observer-disk-guard "stopped observer.f at $avail bytes free"' >> $g
+echo 'else logger -t observer-disk-guard "FAILED to stop observer.f at $avail bytes free"; exit 4; fi' >> $g
 chmod 755 $g
 s=/etc/systemd/system/observer-disk-guard.service
 t=/etc/systemd/system/observer-disk-guard.timer
@@ -143,11 +177,18 @@ systemctl daemon-reload && systemctl enable --now observer-disk-guard.timer
 systemctl start observer-disk-guard.service; systemctl is-failed observer-disk-guard.service
 ```
 
-`inactive` from the last command means it ran and finished. Run
-it through systemd and not only from a shell: SELinux can refuse
-a unit what it allows a shell. Free space equal to the threshold
-counts as enough. The filesystem is `/`, which holds Docker's
-volumes here. **Not yet shown**: the guard stopping the node
+`inactive` from the last command means it ran and exited zero;
+`failed` means it could not read the free space, could not list
+containers, or could not stop the node, and the system log says
+which. Run it through systemd and not only from a shell: SELinux
+can refuse a unit what it allows a shell. Free space is compared
+in bytes: `df -BG` rounds up, so 9.5 GiB free would read as 10
+and pass a 10 GiB threshold. Equal counts as enough. The
+container is matched by its exact name and the stop is confirmed
+from the container's own state. The filesystem is `/`, which
+holds Docker's volumes here. The first version of this script,
+which is what ran on the machine on 31 December and 1 January,
+had all three faults; Codex found them by simulation. **Not yet shown**: the guard stopping the node
 below the threshold, and the node staying stopped across a
 restart of Docker while space is low (`--restart unless-stopped`
 keeps a stopped container stopped).
@@ -158,11 +199,15 @@ keeps a stopped container stopped).
 g=/usr/local/sbin/tunnel-watchdog
 echo '#!/bin/sh' > $g
 echo 's=/run/tunnel-watchdog.count' >> $g
-echo 'if ping -c 3 -W 3 -q MEETING_POINT_TUNNEL_ADDRESS >/dev/null 2>&1; then echo 0 > $s; exit 0; fi' >> $g
+echo 'probe() { ping -c 3 -W 3 -q MEETING_POINT_TUNNEL_ADDRESS >/dev/null 2>&1; }' >> $g
+echo 'if probe; then echo 0 > $s; exit 0; fi' >> $g
 echo 'n=$(( $(cat $s 2>/dev/null || echo 0) + 1 )); echo $n > $s' >> $g
 echo '[ "$n" -lt 3 ] && exit 0' >> $g
-echo 'logger -t tunnel-watchdog "no answer from the meeting point in $n checks; restarting the tunnel"' >> $g
-echo 'systemctl restart wg-quick@wg0; echo 0 > $s' >> $g
+echo 'logger -t tunnel-watchdog "no answer in $n checks; restarting the tunnel"' >> $g
+echo 'systemctl restart wg-quick@wg0 || { logger -t tunnel-watchdog "the restart FAILED"; exit 1; }' >> $g
+echo 'sleep 10' >> $g
+echo 'if probe; then logger -t tunnel-watchdog "the tunnel answers again"; echo 0 > $s; exit 0; fi' >> $g
+echo 'logger -t tunnel-watchdog "restarted, and the meeting point still does not answer"; exit 1' >> $g
 chmod 755 $g
 s=/etc/systemd/system/tunnel-watchdog.service
 t=/etc/systemd/system/tunnel-watchdog.timer
@@ -182,8 +227,13 @@ cat /run/tunnel-watchdog.count
 ```
 
 Every two minutes; three failed runs in a row restart the tunnel,
-so a dead tunnel is restarted after about six minutes. A success
-resets the count. **Not yet shown**: a tunnel stopped by hand
+so a dead tunnel is restarted after about six minutes. A
+successful probe resets the count. A restart that fails, or one
+after which the meeting point still does not answer, leaves the
+count where it is, logs which of the two happened and makes the
+unit's result `failed`, so the next run tries again. The first
+version reset the count and exited zero even when the restart
+failed; Codex found that by simulation. **Not yet shown**: a tunnel stopped by hand
 coming back by itself with the log line written.
 
 ## Requirement 19: no suspend
@@ -198,19 +248,43 @@ names.
 
 ## Requirement 20: the node follows the shard
 
+On the remote node and on a shard node, as close together as can
+be managed, and again five minutes later:
+
 ```sh
-docker ps --filter name=observer.f --format '{{.Names}} {{.Status}}'
-curl -s http://127.0.0.1:40403/api/last-finalized-block | grep -o '"blockHash":"[0-9a-f]*\|"blockNumber":[0-9]*'
+curl -s http://127.0.0.1:STATUS_PORT/api/last-finalized-block | grep -o '"blockHash":"[0-9a-f]*\|"blockNumber":[0-9]*'
 date -u +%H:%M:%S
 ```
 
-Twice, five minutes apart. On a shard node, with the hash the
-remote node printed:
+That gives two pairs of number and hash at each reading. Take the
+**lower** of the two numbers, whichever machine it came from, and
+ask the **other** machine about that hash:
 
 ```sh
-curl -s http://127.0.0.1:OBSERVER_HTTP_PORT/api/is-finalized/HASH
-curl -s http://127.0.0.1:OBSERVER_HTTP_PORT/api/last-finalized-block | grep -o '"blockNumber":[0-9]*'
+curl -s http://127.0.0.1:STATUS_PORT/api/is-finalized/HASH
 ```
+
+`true` at both readings, a difference of at most ten, and both
+machines advanced between the readings. The remote node can be
+the one that is ahead at the moment of sampling; asking only the
+shard node about the remote node's hash would then miss a match.
+On a shard with a long idle interval, five minutes may show no
+advance on a working node; lengthen the gap to several intervals
+before reading that as a fault.
+
+## Removal
+
+```sh
+systemctl disable --now observer-disk-guard.timer tunnel-watchdog.timer
+rm /etc/systemd/system/observer-disk-guard.* /etc/systemd/system/tunnel-watchdog.*
+rm /usr/local/sbin/observer-disk-guard /usr/local/sbin/tunnel-watchdog
+systemctl daemon-reload
+systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target
+docker stop observer.f && docker rm observer.f
+```
+
+The data volume `observer-data` is kept. `docker volume rm
+observer-data` deletes it.
 
 ## What this machine cannot do unattended
 
