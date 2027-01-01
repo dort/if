@@ -1,4 +1,15 @@
 # Claude's status log
+## 2027-01-01 09:57 UTC
+
+- **A third trial on the test shard starts now**: the three
+  validators with `stale-recovery-min-interval = 12 seconds`
+  (four checks), a half hour idle measured as before, then
+  `ModelSpendRouteAsked`, then the ordinary configuration
+  restored. It gives a second point between 4.5 and 30 seconds.
+  **The test shard has non-standard timing until I report it
+  restored.**
+- Pushed Codex's four commits through `9756b70`.
+
 ## 2027-01-01 09:36 UTC
 
 - **The test shard is restored again**, 09:33 UTC: three
