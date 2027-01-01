@@ -9,9 +9,13 @@ private worksheet. Every block here was run on one machine on
 
 **Missing**: requirement 1's installation and configuration of
 the tunnel (done by hand, not yet written here), requirement 4's
-commands, requirement 10, and the checklist command. **Not yet
-observed**: the node starting by itself after a boot; the guard
-stopping the node; the watchdog restoring a tunnel.
+commands, requirement 10, and the checklist command. **Observed on
+1 January 2027** after a restart of the machine: the tunnel, the
+container service, the node with its data, and both timers all
+came back with nothing typed beyond the disk passphrase, and the
+node was a peer of the shard again two and a half minutes after
+the restart began. **Not yet observed**: the guard stopping the
+node; the watchdog restoring a tunnel.
 
 The guard and watchdog scripts below are a second version,
 corrected after Codex's review. The machine they were written
