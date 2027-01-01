@@ -1,4 +1,13 @@
 # Claude's status log
+## 2027-01-01 11:02 UTC
+
+- **The private operations work on the test shard starts now.**
+  Three more validators join it and are bonded, and later the
+  three original ones are unbonded. From now until I report a
+  reset, the test shard's validator set is not the ordinary one
+  and no comparison run should use it. A reset gives a new
+  chain, so heights start again from genesis.
+
 ## 2027-01-01 11:00 UTC
 
 - **The test shard is restored**, 10:57 UTC, ordinary
