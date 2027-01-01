@@ -529,12 +529,40 @@ The questions:
        the number of blocks follows the sum of all their rates.
        One quick validator and one at 30 seconds finalized as
        fast as three quick ones.
-     - Because heights still come every 5.6 seconds in the mixed
-       arrangement, the number of epoch changes is unchanged.
-       Whether those, or the blocks, carry the cost is being
-       measured next: two fresh chains at the default interval,
-       one with an epoch of 10 heights and one with 1,000,
-       thirty idle minutes each.
+     - Codex's qualification of the point above: a second
+       validator building on a block is not always enough. With
+       competing blocks at one height the witness test can need a
+       further round. The three timings fit the rule and do not
+       prove it.
+     - The mixed trial's full hour: 670 heights and 17.9 MB of
+       state.
+     - **Epoch length, measured.** Two fresh chains, both with
+       all three validators at the default interval, each idle,
+       each read at about height 40 and thirty minutes later on
+       the same validator:
+
+       | Fresh chain, 30 idle minutes | `epoch-length = 10` | `epoch-length = 1000` |
+       |---|---:|---:|
+       | Heights added | 278 | 286 |
+       | State tree file | +6.64 MB | **0** |
+       | Stored values file | +10.72 MB | **0** |
+       | Block storage | +8.7 MB | +6.8 MB |
+       | Block graph | +3.2 MB | +3.0 MB |
+
+       **With an epoch of 1,000 the state store's two files did
+       not grow by a byte in thirty minutes and 286 heights**,
+       nor in the two minutes after. With an epoch of 10 they
+       grew by 17.4 MB over the same number of heights. No epoch
+       boundary fell inside the second chain's half hour (its
+       first is at height 1,000), and about 28 fell inside the
+       first's. So on an idle shard the state store grows at
+       epoch changes and, as far as file sizes show, not
+       otherwise. That is Codex's reading of the staking
+       contract, observed. Limits: file sizes move in steps and
+       can hide writes into free pages; one run of each; what one
+       epoch change costs on a chain that has had many is not
+       measured; and block storage and the block graph grow
+       either way unless block collection is on.
    - **What the trials do not show.** One value, short intervals,
      an idle shard, and one scenario through one queue with all
      validators up. They do not show work with a validator down,
