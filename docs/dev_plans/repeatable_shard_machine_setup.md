@@ -326,9 +326,44 @@ The questions:
    from the current state only. Does it then grow by the same
    4.7 GB a day, or by less?
 3. **How much of the growth is the agent's own use of the shard?**
-   Iterfly's requests and the bridge's answers are recorded on the
-   shard. What is the growth of an idle shard, and what does one
-   model call add?
+   **Almost none. The growth comes from blocks that carry no
+   deploy.** Measured by Claude on 1 January 2027, 04:57 UTC, on
+   one validator of each shard:
+
+   | | Live shard | Test shard |
+   |---|---:|---:|
+   | Age | 183 hours | 52 hours |
+   | Finalized height | 140,213 | 33,559 |
+   | State tree | 24.4 GB | 4.4 GB |
+   | Stored values | 6.9 GB | 1.7 GB |
+   | Block storage | 3.55 GB | 0.02 GB |
+   | Block graph | 0.96 GB | 0.23 GB |
+   | State store for each height | 223 KB | 180 KB |
+   | Last 100 heights: blocks, seconds, user deploys | 259, 541, 2 | 276, 589, 0 |
+   | Average block body in those | 23.5 KB | 21.4 KB |
+
+   - Both shards add a height about every 5.5 seconds and about
+     2.7 blocks at each height, whether or not anyone deployed
+     anything. In the last 100 heights the live shard carried two
+     user deploys and the test shard none.
+   - Each height adds about 0.2 MB to the state store on both.
+     The test shard is idle except for short scenario runs, and
+     grows at four fifths of the live shard's rate for each
+     height. So iterfly's calls account for at most a fifth of
+     the growth, and the figure is probably smaller, since the
+     two shards also differ in age.
+   - Block storage shows the one retention setting that differs:
+     3.55 GB on the live shard, where block collection is off,
+     against 0.02 GB on the test shard, where it is on. That is
+     the first observation on a node of what Codex read in the
+     source.
+   - The nodes have `heartbeat { enabled = true }`. I have not
+     read what the heartbeat does at this commit. If it is what
+     makes validators propose when there is nothing to propose,
+     then its interval sets the shard's disk growth, and it is
+     the first thing to examine for questions 4 and 8.
+   Still open: iterfly's own measurement of what one call adds,
+   which would turn "at most a fifth" into a number.
 4. **What is the smallest machine that can host a node for a year?**
    This needs the answers to 1 to 3. Until then the guideline can
    only say: free disk divided by the measured daily growth gives
