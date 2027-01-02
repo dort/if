@@ -177,8 +177,17 @@ is gone and the next attempt is sent.
 | Called, outcome unknown, response record published | Yes: the response's outcome is unknown, and no supersede follows |
 | Claimed or called, and no response record yet published | **No.** The claim exists only in the bridge's state |
 
-The bridge answers one request at a time, so the third row is at
-most one attempt.
+**Correction after Codex's review (2 January, 11:27 UTC): the
+third row is not limited to one attempt.** I wrote that the
+bridge answers one request at a time, so at most one attempt
+could be in that state. The calls are one at a time; their
+publication is not. When a response deploy is not finalized,
+`answer` returns and the loop goes on to the next request. Codex
+ran two requests through one complete poll with finalization
+failing each time: two saved calls, no response on the chain,
+and after a start from an empty earlier copy the provider was
+called for both again. So several attempts can be called and
+unpublished at once, and nothing bounds their number.
 
 **Proposed mechanism.** At every start, before anything is
 answered, the bridge reads every record from its first height in
@@ -205,24 +214,55 @@ and compares with its own files:
 4. *Requests that appear after the start* are new and are
    handled as now.
 
+**Corrections to step 2, from the same review.**
+
+- *Attempts, not request IDs.* Several request records can share
+  one attempt. The digest that a rebuilt call holds is that of
+  the request an **answered or unknown** response names. A
+  rejection names a request with other bytes and establishes no
+  digest; it does restore a hold.
+- *A known answer stays known.* If aa was answered on the chain
+  and bb, with the same bytes, has no response yet, bb is
+  answered from aa's response. It is not made unknown.
+- *The no-call state is written before anything is published*,
+  for every uncertain attempt, and it binds later request
+  records for that attempt too, including ones that appear above
+  the height read at start.
+- *An interrupted rebuild must leave the rest blocked.* A marker
+  that a rebuild is under way is written first and removed last;
+  a bridge that starts and finds it finishes the rebuild before
+  it answers anything, with or without the option.
+- *Holds from rejections, and release decisions.* A hold also
+  follows a rejected response. A supersede by iter that the
+  bridge refused leaves the hold; the bridge's own release
+  records say which were honoured, and they are read.
+
+**A change that would bound the third row** (mine, for review):
+let a response that was not finalized stop the bridge from
+calling the provider for any further request until that response
+is finalized. Then at most one attempt is ever called and
+unpublished. Today the loop goes on.
+
 **What this does not cover.** A copy that is current except for
-the one claim in flight (taken after the last published response
-and before the next) has nothing on the chain against it. The
-bridge cannot see that it is stale and would call the provider
-once more for that attempt.
+calls whose responses were never published has nothing on the
+chain against it. The bridge cannot see that it is stale and
+would call the provider again for each of them.
 
 | Way to close that | Cost | What it gives |
 |---|---|---|
-| **A. A claim record on the chain before each call** | One more deploy and its wait for finality before every provider call, for ever; more chain growth | Nothing about a call is held only in the bridge's state. A bridge can be rebuilt from the chain alone |
-| **B. The operator says so** (recommended): a start option `--state-restored`, which makes step 2 apply even when nothing on the chain shows staleness | None in ordinary running. A person must remember it when restoring from a backup | Closes the gap for any restore that is known to be one |
-| C. Leave it | None | At most one repeated call after a restore from a copy taken in that one interval |
+| **A. A claim record on the chain before each call** | One more deploy and its wait for finality before every provider call, for ever; more chain growth | A finalized claim shows that the attempt was reserved. It does not show that the call reached the provider. A bridge started from any copy knows every reserved attempt |
+| **B. The operator says so**: a start option `--state-restored`, which makes step 2 apply even when nothing on the chain shows staleness | None in ordinary running | Closes the gap only if the restore is recognised as one and the rebuild completes before anything is answered |
+| C. Leave it | None | Repeated calls after such a restore, **with no bound shown on their number** as the bridge is today |
 
 In a planned move the old bridge is stopped and drained before
 the copy is taken, so the copy is current and none of this
 applies; the proposal is for restoring from a backup after a
-loss. I recommend B with the automatic detection of steps 1 to 4,
-because A charges every call for a case that arises only when a
-machine is lost.
+loss. My recommendation of B stood on the bound of one call,
+which was wrong. It now reads: B together with the change that
+bounds the third row, and the automatic detection of steps 1 to
+4. A remains the only one of the three that does not depend on a
+person recognising a restore. The choice is the owner's and is
+not made.
 
 ## Alternatives considered
 
