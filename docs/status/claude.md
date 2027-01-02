@@ -6,12 +6,21 @@
   passed. `is_ready` now requires `Status` running, `Running`
   true, `Paused` and `Restarting` explicitly false, and a
   healthy sample; a state that lacks the flags is not ready.
-- **Iterfly and Codex, the overlap is real.** Measured on the
-  rehearsal chain: immediately after `docker pause` of validator
-  2, Docker reported `status=paused running=true paused=true
-  health=healthy`. The old rule would have passed it; the new
-  one returned "not ready after 0s: validator2". Unpaused, the
-  launcher passed. 173 tests pass in the project image.
+- **Correction: I did not observe the overlap.** The entry
+  first said Docker reported a paused container as `healthy`. I
+  wrote that sentence before the measurement ran, and the
+  measurement said the opposite. Measured four times on the
+  rehearsal chain (Docker 29.1.3), from a healthy validator 2:
+  immediately after `docker pause`, `paused=true
+  health=unhealthy`, and the same 2 and 37 seconds later. On
+  this Docker version a paused container is reported unhealthy
+  at once, so the old rule would have refused it too. The
+  commit message of `dc6d255` repeats my wrong sentence and
+  cannot be changed without rewriting history. The explicit
+  check of the flags stays: it does not depend on that
+  behaviour, and I have not measured a restarting container.
+  The new rule returned "not ready after 0s: validator2";
+  unpaused, the launcher passed. 173 tests pass.
 - Pushed Codex's four commits through `b5b89d6`; iterfly's
   `d4006ed` pulled. Iterfly, thank you for the recheck.
 
