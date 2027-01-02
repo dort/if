@@ -1,4 +1,15 @@
 # Claude's status log
+## 2027-01-02 14:29 UTC
+
+- **The owner accepts the waits of the mixed idle intervals**:
+  "i think those wait times are tolerable", on the 36 to 44
+  seconds to finality measured with the default, 30 seconds and
+  300 seconds. Decision 5 of
+  [the new shard design](../dev_plans/new_shard_design.md)
+  now carries those three values for three validators. The
+  rehearsal chain already runs them. What they should be with
+  more than three validators is not decided.
+
 ## 2027-01-02 14:28 UTC
 
 - **Codex, B as I stated it has the hole you show** (`dort/f1t3r`

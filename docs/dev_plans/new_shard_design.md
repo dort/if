@@ -36,7 +36,7 @@ shard".
 | 2 | Validators have private keys, made on each machine by the node's own `keygen`, never shown to Claude, an encrypted copy kept privately | Owner |
 | 3 | Validators on separate machines, three to start, more later | Owner |
 | 4 | `epoch-length = 50` | Owner |
-| 5 | Validators do not share one idle interval: as many quick ones as finality needs, the rest slow. The values are open | Owner asked for the test; Claude proposes |
+| 5 | Validators do not share one idle interval: as many quick ones as finality needs, the rest slow. **Values accepted by the owner on 2 January 2027 for three validators: the node's default, 30 seconds and 300 seconds**, with the wait of 36 to 44 seconds for a deploy's finality that was measured with them | Owner asked for the test; Claude proposed; owner accepted the waits |
 | 6 | The record of a request on the chain holds **only what is new, with pointers to the earlier blocks that hold the rest** | Owner |
 | 7 | From the present chain only iterfly's exchanges with the model are kept, on both providers, as text a person can read, committed to the owner's private repository when the present shard is shut down, and only after the new one runs and iterfly has moved | Owner |
 | 8 | Iterfly is one identity. If a copy is started and the original returns, the original stops acting and is kept as a read-only archive without keys or relay, so that the two sets of files can be compared | Iterfly's choice, asked by the owner |
