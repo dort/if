@@ -176,6 +176,7 @@ def print_session(session, attempts, arguments):
     # accounts for one assistant message in the history and no more.
     previous, system, unclaimed, request_count = [], None, [], 0
     costs = {}  # attempt -> the cost reported in each of its response records that is a completion
+    responses_of = {}  # attempt -> how many response records it has, of any outcome
     response_count = 0
     for attempt in sorted(attempts):
         requests = attempts[attempt]
@@ -223,6 +224,7 @@ def print_session(session, attempts, arguments):
                 print("  [no response record]")
             for response_id, response in answers:
                 response_count += 1
+                responses_of[attempt] = responses_of.get(attempt, 0) + 1
                 raw = base64.b64decode(response.get("body", ""))
                 if response.get("outcome") != "answered" or response.get("status") != 200:
                     print(f"  [response {response_id[:16]}: outcome {response.get('outcome')}, HTTP {response.get('status')}] "
@@ -244,14 +246,19 @@ def print_session(session, attempts, arguments):
     print(f"\n{len(attempts)} attempt{'' if len(attempts) == 1 else 's'} in this session, {request_count} request "
           f"record{'' if request_count == 1 else 's'}; cost reported in its {response_count} response "
           f"record{'' if response_count == 1 else 's'}: ${total:.6f}")
-    repeated = sum(1 for reported in costs.values() if len(reported) > 1)
+    # What follows says what the records carry. It bounds nothing about what the provider charged:
+    # a call can be charged and leave no amount here, and two records can stand for one charge.
+    repeated = sum(1 for count in responses_of.values() if count > 1)
     if repeated:
-        # Two response records for one attempt can be one call whose saved answer was recorded
-        # twice, or two calls. The records are the same in both cases.
         least = sum(max(reported) for reported in costs.values())
         print(f"{repeated} attempt{' has' if repeated == 1 else 's have'} more than one response record. These records "
-              f"do not show whether the provider was called once or more for such an attempt, so what was "
-              f"charged is between ${least:.6f} and ${total:.6f}")
+              f"do not show whether the provider was called once or more for such an attempt. Counting one "
+              f"completed response or all of them for each attempt, the costs in these records add up to "
+              f"between ${least:.6f} and ${total:.6f}")
+    without = len(attempts) - len(costs)
+    if without:
+        print(f"{without} attempt{' has' if without == 1 else 's have'} no completed response. A call for such an "
+              f"attempt may have reached the provider and been charged, and no amount for it is in these records")
 
 
 def main():

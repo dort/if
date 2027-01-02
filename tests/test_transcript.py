@@ -299,6 +299,51 @@ class RequestRecordsTests(Tool):
         text = self.run_tool(rows)
         self.assertIn("between $0.004000 and $0.005000", text)
 
+    def with_second_attempt(self, *responses):
+        rows = self.rows_for(("aa",))
+        rows[-1]["record"] = records.response_record("aa", "s1", 1, "answered", 200, completion(CALL, 0.003))
+        rows.append({"deploy_id": "ee", "signer": "iter",
+                     "record": records.request_record("s1", 2, json.dumps({"messages": [SYSTEM, TASK]}).encode())})
+        for deploy_id, outcome, status, body in responses:
+            rows.append({"deploy_id": deploy_id, "signer": "bridge",
+                         "record": records.response_record("ee", "s1", 2, outcome, status, body)})
+        return self.run_tool(rows)
+
+    def test_an_attempt_with_an_unknown_outcome_may_have_cost_an_amount_not_in_the_records(self):
+        """Codex's case: the reply was lost on either side of the provider's acceptance."""
+        text = self.with_second_attempt(("ff", "unknown", 0, b""))
+        self.assertIn("1 attempt has no completed response", text)
+        self.assertIn("no amount for it is in these records", text)
+        self.assertNotIn("what was charged is", text)
+
+    def test_an_attempt_without_any_response_record_is_counted_the_same_way(self):
+        text = self.with_second_attempt()
+        self.assertIn("1 attempt has no completed response", text)
+
+    def test_an_attempt_answered_with_an_error_status_is_counted_the_same_way(self):
+        text = self.with_second_attempt(("ff", "answered", 429, b"rate limited"))
+        self.assertIn("1 attempt has no completed response", text)
+
+    def test_a_completion_and_an_unknown_outcome_for_one_attempt_are_two_responses(self):
+        text = self.with_second_attempt(("ff", "unknown", 0, b""), ("gg", "answered", 200, completion(CALL, 0.005)))
+        self.assertIn("1 attempt has more than one response record", text)
+        self.assertNotIn("has no completed response", text)
+        self.assertIn("between $0.008000 and $0.008000", text)
+
+    def test_no_sentence_bounds_what_was_charged(self):
+        rows = self.rows_for(("aa", "bb"))
+        rows.append({"deploy_id": "dd", "signer": "bridge",
+                     "record": records.response_record("bb", "s1", 1, "answered", 200, completion(CALL, 0.003))})
+        for text in (self.run_tool(rows), self.with_second_attempt(("ff", "unknown", 0, b""))):
+            self.assertNotIn("what was charged", text)
+            self.assertNotIn("cost reported by the provider", text)
+
+    def test_every_attempt_completed_once_prints_neither_note(self):
+        text = self.with_second_attempt(("ff", "answered", 200, completion(CALL, 0.005)))
+        self.assertNotIn("has no completed response", text)
+        self.assertNotIn("more than one response record", text)
+        self.assertIn("cost reported in its 2 response records: $0.008000", text)
+
     def test_a_second_request_with_other_bytes_is_flagged_as_different(self):
         rows = self.rows_for(("aa", "bb"))
         rows[1]["record"] = records.request_record("s1", 1, json.dumps({"messages": [SYSTEM, NOTE]}).encode())
