@@ -13,7 +13,8 @@
 # from its log before starting the others.
 #
 # up.sh sets REHEARSAL_KEYS, BOOTSTRAP_NODE_ID and the VALIDATORn_PUBLIC_KEY
-# variables. Every node reads conf/rehearsal.conf, which up.sh writes.
+# variables. Validators 2 and 3 each read a file of their own with a longer idle
+# interval; every other node reads conf/rehearsal.conf. up.sh writes all three.
 x-key: &key
   env_file: ${REHEARSAL_KEYS}/password.env
 
@@ -70,7 +71,7 @@ services:
     ports: !reset []
     volumes: !override
       - validator2-data:/var/lib/rnode/
-      - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+      - ./conf/rehearsal-validator2.conf:/var/lib/rnode/rnode.conf
       - ${REHEARSAL_KEYS}/genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt
       - ${REHEARSAL_KEYS}/genesis/bonds.txt:/var/lib/rnode/genesis/bonds.txt
       - ${REHEARSAL_KEYS}/validator2/f1r3fly.key:/var/lib/rnode/validator.key:ro
@@ -88,7 +89,7 @@ services:
     ports: !reset []
     volumes: !override
       - validator3-data:/var/lib/rnode/
-      - ./conf/rehearsal.conf:/var/lib/rnode/rnode.conf
+      - ./conf/rehearsal-validator3.conf:/var/lib/rnode/rnode.conf
       - ${REHEARSAL_KEYS}/genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt
       - ${REHEARSAL_KEYS}/genesis/bonds.txt:/var/lib/rnode/genesis/bonds.txt
       - ${REHEARSAL_KEYS}/validator3/f1r3fly.key:/var/lib/rnode/validator.key:ro

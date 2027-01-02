@@ -4,7 +4,8 @@
 # validators, one deploy queue per validator, one read-only observer.
 #
 # It stands for the new shard: the same node and image as the live shard, with
-# the settings decided for the new one: epoch-length = 50, and a genesis made
+# the settings decided for the new one: epoch-length = 50, validators that wait
+# different lengths of time before proposing a block when idle, and a genesis made
 # with keys from the node's own keygen in place of upstream's public
 # development keys. The keys are throwaway keys, made on first start in
 # shard/rehearsal/keys/, which git ignores; genesis_files.py says how their
@@ -39,7 +40,6 @@
 
 set -e
 
-EPOCH_LENGTH=50
 cd "$(dirname "$0")"
 UPSTREAM_COMMIT=$(sed -n 's/^UPSTREAM_COMMIT=//p' ../up.sh)
 F1R3FLY_RUST_IMAGE=$(sed -n 's/^export F1R3FLY_RUST_IMAGE=//p' ../up.sh)
@@ -80,9 +80,9 @@ case "$1" in
     reset) $compose down -v; cd ../..; rm -rf keys; exit 0 ;;
 esac
 
-sed "s/epoch-length = 10\$/epoch-length = $EPOCH_LENGTH/" conf/default.conf > conf/rehearsal.conf
-grep -q "epoch-length = $EPOCH_LENGTH\$" conf/rehearsal.conf ||
-    { echo "conf/default.conf has no line 'epoch-length = 10' to change." >&2; exit 1; }
+# The nodes' configuration: the new shard's epoch length, and for validators 2 and 3 a longer
+# wait before they propose a block when nothing is finalized (genesis_files.py says which).
+python3 ../../genesis_files.py conf conf
 
 # Keys and genesis files, once per chain. genesis_files.py refuses when chain
 # data exists without its genesis files, and checks existing genesis files

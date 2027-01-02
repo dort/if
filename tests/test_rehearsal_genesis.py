@@ -181,6 +181,69 @@ class VerifyTests(unittest.TestCase):
         self.assertIn("genesis", self.module.genesis_problem(keys_dir(), address))
 
 
+DEFAULT_CONF = """casper {
+  fault-tolerance-threshold = 0.1
+
+  heartbeat {
+    enabled = true
+  }
+
+  genesis-block-data {
+    epoch-length = 10
+    quarantine-length = 10
+  }
+}
+"""
+
+
+class NodeConfTests(unittest.TestCase):
+    def setUp(self):
+        self.conf = load().node_conf
+
+    def test_the_epoch_length_is_replaced_and_nothing_else_changes(self):
+        text = self.conf(DEFAULT_CONF, 50, None)
+        self.assertEqual(text, DEFAULT_CONF.replace("epoch-length = 10", "epoch-length = 50"))
+        self.assertIn("quarantine-length = 10", text)
+
+    def test_an_idle_interval_is_added_inside_the_heartbeat_block(self):
+        text = self.conf(DEFAULT_CONF, 50, 300)
+        self.assertIn("  heartbeat {\n    enabled = true\n    stale-recovery-min-interval = 300 seconds\n  }", text)
+
+    def test_no_interval_leaves_the_node_s_own_default(self):
+        self.assertNotIn("stale-recovery-min-interval", self.conf(DEFAULT_CONF, 50, None))
+
+    def test_a_file_without_the_epoch_line_or_with_two_is_refused(self):
+        for text in (DEFAULT_CONF.replace("epoch-length = 10", "epoch-length = 11"),
+                     DEFAULT_CONF + "    epoch-length = 10\n", ""):
+            with self.assertRaises(ValueError):
+                self.conf(text, 50, None)
+
+    def test_a_file_without_an_enabled_heartbeat_or_with_an_interval_already_is_refused(self):
+        for text in (DEFAULT_CONF.replace("enabled = true", "enabled = false"),
+                     DEFAULT_CONF.replace("    enabled = true", "    enabled = true\n    stale-recovery-min-interval = 9 seconds"),
+                     DEFAULT_CONF.replace("  heartbeat {\n    enabled = true\n  }\n", "")):
+            with self.assertRaises(ValueError):
+                self.conf(text, 50, 30)
+
+    def test_values_that_are_not_whole_positive_numbers_are_refused(self):
+        for epoch, interval in ((0, None), (-1, None), (True, None), (50.0, None), (50, 0), (50, -3), (50, 2.5), (50, True)):
+            with self.assertRaises(ValueError):
+                self.conf(DEFAULT_CONF, epoch, interval)
+
+    def test_the_files_written_give_each_node_its_interval(self):
+        module = load()
+        folder = Path(tempfile.mkdtemp())
+        (folder / "default.conf").write_text(DEFAULT_CONF)
+        module.write_node_confs(folder)
+        self.assertEqual(sorted(path.name for path in folder.iterdir()),
+                         ["default.conf", "rehearsal-validator2.conf", "rehearsal-validator3.conf", "rehearsal.conf"])
+        self.assertNotIn("stale-recovery", (folder / "rehearsal.conf").read_text())
+        self.assertIn("= 30 seconds", (folder / "rehearsal-validator2.conf").read_text())
+        self.assertIn("= 300 seconds", (folder / "rehearsal-validator3.conf").read_text())
+        for name in ("rehearsal.conf", "rehearsal-validator2.conf", "rehearsal-validator3.conf"):
+            self.assertIn("epoch-length = 50", (folder / name).read_text())
+
+
 class Result:
     def __init__(self, returncode, stdout=""):
         self.returncode, self.stdout = returncode, stdout

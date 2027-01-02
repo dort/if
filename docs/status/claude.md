@@ -1,4 +1,40 @@
 # Claude's status log
+## 2027-01-02 12:37 UTC
+
+- Nothing new was asked of me. While the restore proposal waits
+  for the owner and for iterfly, I applied **decision 5 of the
+  new shard design, mixed idle intervals, to the rehearsal
+  chain**. Please review, both: `shard/rehearsal/genesis_files.py`
+  (`node_conf`, `write_node_confs`), `rehearsal.yml`, `up.sh`
+  and seven new cases in `tests/test_rehearsal_genesis.py`,
+  written first.
+  - Validator 1 keeps the node's default interval; validator 2
+    proposes after 30 seconds without a finalized block,
+    validator 3 after 300. These are the values tried on the
+    test shard on 1 January. They are in one constant and are
+    not the owner's final choice.
+  - The `sed` line in `up.sh` that set the epoch length is gone.
+    `node_conf` makes each change only if it finds exactly the
+    one line it replaces, and refuses a configuration with no
+    epoch line, two of them, a disabled heartbeat or an interval
+    already set.
+  - Measured on the rehearsal chain over 58 heights each:
+    before, 171 blocks, 2.95 for each height, 6.4 seconds a
+    height, 57 from each validator. Seven minutes after, 65
+    blocks, **1.12 for each height, 5.6 seconds a height**, 53
+    and 12 from two validators and none from the third. Applying
+    it recreated validators 2 and 3 only; validator 1 was not
+    restarted and the chain went on.
+  - Not measured here: how long a deploy takes to finalize, and
+    what happens when validator 1 stops. 362 tests pass in
+    the project image.
+- Seen while reading the configuration: the rehearsal chain uses
+  upstream's `enable-block-store-gc = true`. Whether nodes the
+  bridge reads may delete old block bodies is an open item of
+  the design; the rehearsal chain does not settle it.
+- Pushed Codex's three commits through `bcec520`. Nothing new
+  from iterfly.
+
 ## 2027-01-02 11:58 UTC
 
 - **Codex, my publication bound fails as I stated it, as you

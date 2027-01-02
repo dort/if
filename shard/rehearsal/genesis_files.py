@@ -2,6 +2,8 @@
 
 Commands (see shard/rehearsal/up.sh, which runs them in this order):
 
+    genesis_files.py conf FOLDER             write the nodes' configuration files beside
+                                             upstream's default.conf in FOLDER
     genesis_files.py prepare KEYS_DIR IMAGE  refuse if chain data exists without a genesis;
                                              if there is neither, make a password and the keys
     genesis_files.py files KEYS_DIR          write KEYS_DIR/genesis if it is absent, then check
@@ -33,6 +35,49 @@ FUNDS = 50000000000000000
 PUBLIC_KEY = re.compile(r"04[0-9a-f]{128}")
 NODE_ID_LINE = re.compile(r"Local peer node: rnode://([0-9a-f]+)@")
 KEYGEN_FILES = ("f1r3fly.key", "f1r3fly.pub.hex")
+EPOCH_LENGTH = 50
+# Seconds without a finalized block after which a validator proposes one. Validator 1 keeps the
+# node's default (4.5 seconds) and so sets the pace while it runs; the others step in later. Tried
+# on the test shard on 1 January 2027: 1.09 blocks for each height against about 3 with all three
+# at the default, and a deploy finalized after 40 to 42 seconds.
+IDLE_INTERVALS = {"validator2": 30, "validator3": 300}
+
+
+def is_positive(value):
+    return type(value) is int and value > 0
+
+
+def node_conf(default_text, epoch_length, idle_interval):
+    """Upstream's node configuration with the new shard's epoch length and, if `idle_interval` is
+    given, the number of seconds without a finalized block after which this validator proposes one
+    (casper.heartbeat.stale-recovery-min-interval; without it the node's own default applies).
+
+    Each change must find exactly the one line it replaces, so a changed upstream file is refused
+    and not silently left as it is."""
+    if not is_positive(epoch_length) or not (idle_interval is None or is_positive(idle_interval)):
+        raise ValueError("the epoch length and the idle interval must be whole numbers above 0")
+    epoch, heartbeat = "    epoch-length = 10\n", "  heartbeat {\n    enabled = true\n  }\n"
+    if default_text.count(epoch) != 1 or default_text.count("epoch-length") != 1:
+        raise ValueError("the configuration does not have exactly one line 'epoch-length = 10'")
+    text = default_text.replace(epoch, f"    epoch-length = {epoch_length}\n")
+    if idle_interval is None:
+        return text
+    if text.count(heartbeat) != 1 or "stale-recovery-min-interval" in text:
+        raise ValueError("the configuration does not have exactly one enabled heartbeat block without an interval")
+    return text.replace(heartbeat, "  heartbeat {\n    enabled = true\n"
+                                   f"    stale-recovery-min-interval = {idle_interval} seconds\n  }}\n")
+
+
+def write_node_confs(folder):
+    """rehearsal.conf for the nodes that keep the node's default interval, and one file for each
+    validator in IDLE_INTERVALS, all made from default.conf in the same folder."""
+    folder = Path(folder)
+    default_text = (folder / "default.conf").read_text()
+    texts = {"rehearsal.conf": node_conf(default_text, EPOCH_LENGTH, None)}
+    for name, seconds in IDLE_INTERVALS.items():
+        texts[f"rehearsal-{name}.conf"] = node_conf(default_text, EPOCH_LENGTH, seconds)
+    for name, text in texts.items():
+        (folder / name).write_text(text)
 
 
 def bonds_text(public_keys):
@@ -194,6 +239,8 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["prepare"] and len(sys.argv) == 4:
             if genesis_step(sys.argv[2], run) == "make":
                 make_keys(sys.argv[2], sys.argv[3])
+        elif sys.argv[1:2] == ["conf"] and len(sys.argv) == 3:
+            write_node_confs(sys.argv[2])
         elif sys.argv[1:2] == ["files"] and len(sys.argv) == 3:
             from f1r3fly.crypto import PublicKey
             address = lambda key: PublicKey.from_hex(key).get_vault_address()
