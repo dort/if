@@ -17,7 +17,15 @@ a second try with the same reader would leave out what the first returned.
 
 A deploy that stored more than one request record is kept with all of them,
 each marked "ambiguous": nothing can refer to one of them, the bridge is
-given none of them, and an archive must still hold them.
+given none of them, and an archive must still hold them. Within one block
+the ordinary records come first, in the block's order of deploys, and the
+ambiguous ones after them: the order of lines within a block is therefore
+not the order of deploys.
+
+`read` also refuses rows that contradict each other: two heights or times
+for one block, two signers or blocks for one deploy, a record at the last
+finalized block's height in another block, and marks of ambiguity that do
+not agree with how many request records a deploy has.
 
 Usage:
     python -m chain_llm.export_records --iter-public-key HEX --bridge-public-key HEX --owner-public-key HEX \\
@@ -43,6 +51,8 @@ class Incomplete(Exception):
 def export(client, signers, from_height):
     """The export as text. `signers` maps a public key in hex to the name written for it."""
     from chain_llm import records  # needs the node client; reading an export does not
+    if not is_count(from_height):
+        raise ValueError(f"the lowest height to read must be a whole number from 0 up, not {from_height!r}")
     rows = []
 
     def keep(block, deploy_id, signer, record, left_out):
@@ -59,7 +69,9 @@ def export(client, signers, from_height):
     rows.sort(key=lambda row: (row["height"], row["block"]))  # stable: the order within a block is kept
     closing = {"export": VERSION, "records": len(rows), "from_height": from_height,
                "tip_height": reader.newest_height, "tip_block": reader.newest_block, "signers": dict(signers)}
-    return "".join(json.dumps(line, sort_keys=True) + "\n" for line in rows + [closing])
+    text = "".join(json.dumps(line, sort_keys=True) + "\n" for line in rows + [closing])
+    read(text)  # nothing is returned that this module would itself refuse
+    return text
 
 
 def no_repeated_fields(pairs):
@@ -108,7 +120,35 @@ def read(text):
         previous = place
     if any(json.dumps(item, sort_keys=True) != line for item, line in zip(parsed + [closing], lines)):
         raise ValueError("not an export: a line is not in the form it was written in")
+    found = contradiction(parsed, closing)
+    if found:
+        raise ValueError("not an export: " + found)
     return parsed, closing
+
+
+def contradiction(rows, closing):
+    """What rows that are each well formed say against each other, or None.
+
+    A block has one height and one time. Only the node's last finalized block lies at its height.
+    A deploy has one signer and lies in one block. A deploy's request records are marked ambiguous
+    exactly when it stored more than one, and nothing but a request is marked."""
+    blocks, deploys, requests = {}, {}, {}
+    for row in rows:
+        if blocks.setdefault(row["block"], (row["height"], row["time"])) != (row["height"], row["time"]):
+            return f"block {row['block'][:16]} is given two heights or two times"
+        if (row["height"] == closing["tip_height"]) != (row["block"] == closing["tip_block"]):
+            return "a record at the last finalized block's height is in another block, or the reverse"
+        if deploys.setdefault(row["deploy_id"], (row["signer"], row["block"])) != (row["signer"], row["block"]):
+            return f"deploy {row['deploy_id'][:16]} is given two signers or two blocks"
+        is_request = row["record"].get("kind") == "request"
+        if "ambiguous" in row and not is_request:
+            return f"a record of deploy {row['deploy_id'][:16]} that is not a request is marked ambiguous"
+        if is_request:
+            requests.setdefault(row["deploy_id"], []).append("ambiguous" in row)
+    for deploy_id, marks in requests.items():
+        if any(mark != (len(marks) > 1) for mark in marks):
+            return f"the request records of deploy {deploy_id[:16]} are not marked as their number requires"
+    return None
 
 
 def main():
@@ -125,6 +165,8 @@ def main():
                arguments.owner_public_key: "owner"}
     if len(signers) != 3:
         parser.error("the three public keys must differ")
+    if arguments.start_height < 0:
+        parser.error("--start-height must be 0 or more")
     if arguments.tries < 1:
         parser.error("--tries must be at least 1")
     observer = records.connect(arguments.observer_grpc_address)

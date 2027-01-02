@@ -173,5 +173,120 @@ class ReadTests(unittest.TestCase):
         self.assertGreater(tried, 300)
 
 
+def five_rows():
+    """Two request records at aa (ambiguous), a fourth deploy dd in aa's block, then bb and cc."""
+    observer = chain()
+    first = list(observer.blocks)[0]
+    other = records.request_record("s1", 1, b"{ }")
+    observer.data["aa", first] = RhoDataPayload(par=[as_par(REQUEST), as_par(other)])
+    note = records.supersede_record("zz", "owner")
+    observer.blocks[first].deploys.add(sig="dd", deployer="owner", term=records.record_term(note))
+    observer.states["dd"] = pb.DeployFinalizationStatusInfo(state=pb.DEPLOY_STATE_FINALIZED,
+                                                            latestBlockHash=bytes.fromhex(first))
+    observer.data["dd", first] = RhoDataPayload(par=[as_par(note)])
+    return observer
+
+
+class ConsistencyTests(unittest.TestCase):
+    """Codex's six edited files: right count, right order, and rows that contradict each other."""
+    def setUp(self):
+        self.text = export_records.export(five_rows(), SIGNERS, 1)
+        self.rows = [json.loads(line) for line in self.text.splitlines()]
+
+    def refused(self, change):
+        rows = json.loads(json.dumps(self.rows))
+        change(rows)
+        text = "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows)
+        self.assertNotEqual(text, self.text)
+        with self.assertRaises(ValueError):
+            export_records.read(text)
+
+    def index(self, deploy_id, nth=0):
+        return [n for n, row in enumerate(self.rows) if row.get("deploy_id") == deploy_id][nth]
+
+    def test_the_example_has_five_rows_with_the_ordinary_record_of_a_block_before_the_ambiguous_ones(self):
+        rows, _ = export_records.read(self.text)
+        self.assertEqual([(row["deploy_id"], bool(row.get("ambiguous"))) for row in rows],
+                         [("dd", False), ("aa", True), ("aa", True), ("bb", False), ("cc", False)])
+
+    def test_one_of_two_requests_of_a_deploy_without_its_flag_is_refused(self):
+        self.refused(lambda rows: rows[self.index("aa")].pop("ambiguous"))
+        self.refused(lambda rows: rows[self.index("aa", 1)].pop("ambiguous"))
+
+    def test_two_requests_of_a_deploy_without_flags_are_refused(self):
+        def change(rows):
+            rows[self.index("aa")].pop("ambiguous")
+            rows[self.index("aa", 1)].pop("ambiguous")
+        self.refused(change)
+
+    def test_a_flag_on_a_response_is_refused(self):
+        self.refused(lambda rows: rows[self.index("bb")].update(ambiguous=True))
+
+    def test_a_flag_on_the_only_request_of_a_deploy_is_refused(self):
+        text = export_records.export(chain(), SIGNERS, 1)
+        rows = [json.loads(line) for line in text.splitlines()]
+        rows[0]["ambiguous"] = True
+        with self.assertRaises(ValueError):
+            export_records.read("".join(json.dumps(row, sort_keys=True) + "\n" for row in rows))
+
+    def test_two_times_for_one_block_are_refused(self):
+        self.refused(lambda rows: rows[self.index("aa")].update(time=rows[self.index("aa")]["time"] + 1))
+
+    def test_two_heights_for_one_block_are_refused(self):
+        def change(rows):
+            block = rows[self.index("bb")]["block"]
+            rows[self.index("cc")].update(block=block)
+        self.refused(change)
+
+    def test_two_signers_for_one_deploy_are_refused(self):
+        self.refused(lambda rows: rows[self.index("aa", 1)].update(signer="owner"))
+
+    def test_two_blocks_for_one_deploy_are_refused(self):
+        def change(rows):
+            rows[self.index("aa", 1)].update(block=rows[self.index("aa")]["block"] + "0")
+        self.refused(change)
+
+    def test_a_row_at_the_tip_s_height_in_another_block_is_refused(self):
+        def change(rows):
+            rows[self.index("cc")].update(height=rows[-1]["tip_height"])
+        self.refused(change)
+
+    def test_a_row_in_the_tip_block_at_another_height_is_refused(self):
+        self.refused(lambda rows: rows[self.index("cc")].update(block=rows[-1]["tip_block"]))
+
+
+class FloorTests(unittest.TestCase):
+    def test_a_floor_that_is_not_a_height_is_refused_before_anything_is_read(self):
+        for floor in (-1, True, 1.0, "1", None):
+            observer = chain()
+            observer.last_finalized_block = lambda: self.fail("the node was asked")
+            with self.assertRaises(ValueError):
+                export_records.export(observer, SIGNERS, floor)
+
+    def test_the_command_writes_nothing_for_a_negative_floor(self):
+        import io
+        import sys
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+        out = io.StringIO()
+        arguments = ["export", "--iter-public-key", "iter", "--bridge-public-key", "bridge", "--owner-public-key",
+                     "owner", "--start-height", "-1"]
+        with patch.object(sys, "argv", arguments), patch.object(records, "connect", lambda address: chain()), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            try:
+                status = export_records.main()
+            except SystemExit as stop:
+                status = stop.code
+        self.assertEqual((status, out.getvalue()), (2, ""))
+
+    def test_whatever_export_returns_can_be_read_back(self):
+        for observer, floor in ((chain(), 0), (chain(), 3), (chain(), 4), (five_rows(), 1)):
+            export_records.read(export_records.export(observer, SIGNERS, floor))
+
+    def test_a_floor_above_the_node_s_last_finalized_block_is_an_incomplete_read(self):
+        with self.assertRaises(export_records.Incomplete):
+            export_records.export(chain(), SIGNERS, 99)
+
+
 if __name__ == "__main__":
     unittest.main()
