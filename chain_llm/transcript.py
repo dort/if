@@ -176,6 +176,11 @@ def claim(saved, unclaimed):
     return bool(exact) or len(shortened) == 1
 
 
+def same_attempt(response, request):
+    """Whether a response record says the session and attempt of the request it names."""
+    return (response.get("session"), response.get("attempt")) == (request.get("session"), request.get("attempt"))
+
+
 def print_answer(message, arguments):
     if arguments.reasoning and message.get("reasoning"):
         print(entry("  model's reasoning", shown(message["reasoning"], arguments.full)))
@@ -205,6 +210,7 @@ def print_session(session, attempts, arguments):
     # unclaimed: the answers of response records not yet found again in a later request. Each
     # accounts for one assistant message in the history and no more.
     previous, system, unclaimed, request_count = [], None, [], 0
+    disagreeing = 0  # response records that name a request of another session or attempt
     costs = {}  # attempt -> the cost reported in each of its response records that is a completion
     responses_of = {}  # attempt -> how many response records it has, of any outcome
     response_count = 0
@@ -251,6 +257,16 @@ def print_session(session, attempts, arguments):
                     print("  [an answer of the model that is in this request but was not seen in any response record:]")
                     print_answer(message, arguments)
             previous = messages
+            agreeing = [row for row in answers if same_attempt(row["record"], request)]
+            for response_row in answers:
+                if response_row not in agreeing:
+                    # It names this request's deploy ID and another session or attempt. Which of the two
+                    # is wrong is not known, so it is shown and is nobody's answer.
+                    disagreeing += 1
+                    print(f"  [response {response_row['deploy_id'][:16]} · {placed(response_row)} names this request "
+                          f"but says session {response_row['record'].get('session')}, attempt "
+                          f"{response_row['record'].get('attempt')}; it is not counted as an answer to any attempt]")
+            answers = agreeing
             if not answers:
                 print("  [no response record]")
             for response_row in answers:
@@ -287,6 +303,10 @@ def print_session(session, attempts, arguments):
               f"do not show whether the provider was called once or more for such an attempt. Counting for "
               f"each attempt only its costliest completed response, or all of its completed responses, the "
               f"costs in these records add up to between ${least:.6f} and ${total:.6f}")
+    if disagreeing:
+        print(f"{disagreeing} response record{' disagrees' if disagreeing == 1 else 's disagree'} with the request "
+              f"{'it names' if disagreeing == 1 else 'they name'} about the session or the attempt. "
+              f"{'It is' if disagreeing == 1 else 'They are'} shown above and counted nowhere")
     without = len(attempts) - len(costs)
     if without:
         print(f"{without} attempt{' has' if without == 1 else 's have'} no completed response. A call for such an "
@@ -307,6 +327,11 @@ def main():
     arguments = parser.parse_args()
     if not arguments.export_file and not (arguments.iter_public_key and arguments.bridge_public_key):
         parser.error("give --export-file, or --iter-public-key and --bridge-public-key")
+    if not arguments.export_file:
+        if arguments.iter_public_key == arguments.bridge_public_key:
+            parser.error("the two public keys must differ")
+        if arguments.start_height < 0:
+            parser.error("--start-height must be 0 or more")
 
     rows, closing = from_export(arguments.export_file) if arguments.export_file else from_observer(arguments)
     print(f"{closing['records']} record{'' if closing['records'] == 1 else 's'} from block {closing['from_height']} "

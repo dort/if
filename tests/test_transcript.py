@@ -139,6 +139,40 @@ class ArchiveTests(Tool):
         self.assertIn("aa", text)
         self.assertIn("1 response record names a request that is not among these records", text)
 
+    def test_a_response_that_disagrees_with_its_request_about_session_or_attempt_is_not_its_answer(self):
+        """Codex's case: the join by deploy ID alone attributed such a response to the request."""
+        for session, attempt in (("elsewhere", 1), ("s1", 2)):
+            rows = self.rows()
+            rows[1]["record"] = records.response_record("aa", session, attempt, "answered", 200, completion(CALL, 0.004))
+            text = self.run_tool(rows)
+            self.assertNotIn("model calls shell", text)
+            self.assertIn("[no response record]", text)
+            self.assertIn(f"response cc · block 2 · 2027-01-01 00:00:02 UTC names this request but says session "
+                          f"{session}, attempt {attempt}", text)
+            self.assertIn("cost reported in its 0 response records: $0.000000", text)
+            self.assertIn("1 attempt has no completed response", text)
+            self.assertIn("1 response record disagrees with the request it names about the session or the attempt",
+                          text)
+
+    def test_a_disagreeing_response_does_not_explain_an_echoed_answer(self):
+        body = json.dumps({"messages": [SYSTEM, TASK, CALL, RESULT]}).encode()
+        rows = self.rows() + [{"deploy_id": "ee", "signer": "iter", "record": records.request_record("s1", 2, body)}]
+        rows[1]["record"] = records.response_record("aa", "s1", 7, "answered", 200, completion(CALL, 0))
+        text = self.run_tool(rows)
+        self.assertEqual(text.count("model calls shell"), 1)
+        self.assertIn("not seen in any response", text)
+
+    def test_the_command_refuses_equal_keys_and_a_negative_height_before_connecting(self):
+        def connect(address):
+            self.fail("connected")
+        for options in (["--iter-public-key", "iter", "--bridge-public-key", "iter"],
+                        ["--iter-public-key", "iter", "--bridge-public-key", "bridge", "--start-height", "-1"]):
+            out = io.StringIO()
+            with patch.object(sys, "argv", ["transcript", *options]), patch.object(records, "connect", connect), \
+                    redirect_stdout(out), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                transcript.main()
+            self.assertEqual((stop.exception.code, out.getvalue()), (2, ""), options)
+
     def test_reading_from_a_node_uses_one_complete_read_or_prints_nothing(self):
         from tests.test_audit import Observer
         from f1r3fly.client import RhoDataPayload
