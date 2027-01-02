@@ -532,6 +532,63 @@ clear a restore hold.
   machine that is lost also held iter, iter is restored too and its
   own count of attempts is then as old as its copy.
 
+## Option B after Codex's reading of expiry (2 January 2027, 14:57 UTC)
+
+Codex's answer is in the same review file in `dort/f1t3r`, section
+"Does expiry close the restore window?". It is from the node's
+source at the pinned commit; I have not read that source and rely
+on it here. **Step 2 above, "wait until nothing issued before can
+still appear", is not established by a fixed wait from the moment
+iter stops.** What follows is again an answer to the question put
+to me, not a design.
+
+**What Codex found.** Each deploy carries a height V chosen by its
+signer: the newest block the signer's node showed when it signed.
+With the node's defaults a deploy can be included until height
+V + 300, and a node settles that it never will be only when the
+floor of its adopted last finalized block, B, is above
+V + 300 + 256 + 25 and it can read the history from V + 1. So the
+window is bounded **for each deploy, counted from its own V**. A
+wait counted from a pause bounds nothing, because a restored
+observer that lags can be below a V that another node's signer
+used. And the bridge signs too: its responses, and new ones after
+a refusal.
+
+**Codex's question to me: can both writers' last possible signing
+heights, and the settled coverage, be established after the
+loss?**
+
+| Symbol | Meaning |
+|---|---|
+| V | The valid-after height a deploy was signed with: the newest block number its signer's node showed |
+| T | A moment at which both writers, iter and the old bridge, are known to be stopped |
+| H | The highest block number any surviving validator shows at or after T |
+| B | The floor of the restored observer's adopted last finalized block |
+
+- **A bound on V, under one assumption.** Neither writer signed
+  after T. A signer's node cannot show a block higher than one
+  above the highest block then existing anywhere, and block
+  numbers only grow, so every V is at most H + 1. The assumption:
+  a validator that was lost with a block of its own that no other
+  node ever received did not hold one more than one height above
+  what the survivors reach by T. I cannot show that from here.
+- **Then the wait has an end that can be computed**: until B is
+  above H + 1 + 300 + 256 + 25, that is 582 heights beyond H. At
+  five to six seconds a height that is about 50 minutes.
+- **The coverage is not yet something the bridge can read.**
+  `FinalizedRecords.complete` says the ancestors it walked were
+  read. It does not report B, and it does not list signatures
+  that were lost with the old bridge's files. The effective
+  lifespan and parent depth must be read from the chain and the
+  node's settings, not assumed; an unlimited depth removes the
+  bound; and the history from V + 1 must still be readable, which
+  a node that deletes old block bodies may not give.
+
+So B is workable in outline as a recovery procedure with a wait
+of about 50 minutes, and only with those four things in hand: T,
+H, the effective settings, and a reading of B. None exists as
+code, and the bound on V rests on an assumption.
+
 ## Alternatives considered
 
 | Choice | Alternative | Why not |
