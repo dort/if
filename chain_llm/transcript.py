@@ -16,6 +16,12 @@ again, and the number of messages that left the request is stated. Where a
 new message is equal to another one in view, the output says that it cannot
 tell which of them is the new one. An answer of the model that appears in a
 later request without any response record showing it is printed and marked.
+One response record accounts for one such appearance; iter's own changes to
+a saved answer (its nondelivery note, fewer tool calls, no reasoning) are
+recognised, any other difference is not.
+
+A printed tool call shows that the model asked for a tool. It does not show
+that the tool ran or that anything was delivered.
 
 Usage:
     python -m chain_llm.transcript --iter-public-key HEX --bridge-public-key HEX \
@@ -30,10 +36,11 @@ Options:
 """
 import argparse
 import base64
-import difflib
 import json
 
 SHORTENED_CHARACTERS = 1500
+# What iter appends to the model's text before saving an answer in its history (iter/iter.py).
+NOT_DELIVERED_NOTE = "\n[NOT DELIVERED TO ANY CHANNEL. IF THIS WAS INTENDED AS COMMUNICATION, USE send.]"
 
 
 def from_observer(arguments):
@@ -76,24 +83,42 @@ def what_is_new(previous, current):
     messages of `previous` are no longer there.
 
     Iter trims old messages and rewrites some in place, so `current` is not always `previous` plus a
-    tail. The two lists are aligned on their longest common subsequence: a message kept across a
-    trim is carried over wherever it now stands. Each new message comes with a flag that is true
-    when an equal message is also in view in either list, because the alignment then cannot tell
-    which of the equal ones is the new one."""
+    tail. The two lists are aligned on a longest common subsequence: as many messages as possible
+    are carried over in their order, wherever they now stand. Each new message comes with a flag
+    that is true when an equal message is also in view in either list, because the alignment then
+    cannot tell which of the equal ones is the new one."""
     def key(message):
         return json.dumps(message, sort_keys=True)
     before, now = [key(message) for message in previous], [key(message) for message in current]
-    carried = set()
-    for block in difflib.SequenceMatcher(None, before, now, autojunk=False).get_matching_blocks():
-        carried.update(range(block.b, block.b + block.size))
+    # longest[i][j] is the length of a longest common subsequence of before[i:] and now[j:].
+    longest = [[0] * (len(now) + 1) for _ in range(len(before) + 1)]
+    for i in range(len(before) - 1, -1, -1):
+        for j in range(len(now) - 1, -1, -1):
+            longest[i][j] = (longest[i + 1][j + 1] + 1 if before[i] == now[j]
+                             else max(longest[i + 1][j], longest[i][j + 1]))
+    carried, i, j = set(), 0, 0
+    while i < len(before) and j < len(now):
+        if before[i] == now[j]:
+            carried.add(j)
+            i, j = i + 1, j + 1
+        elif longest[i + 1][j] >= longest[i][j + 1]:
+            i += 1
+        else:
+            j += 1
     new = [(message, before.count(now[index]) + now.count(now[index]) > 1)
            for index, message in enumerate(current) if index not in carried]
     return new, len(previous) - len(carried)
 
 
-def spoken(message):
-    """What of an assistant message identifies it as one answer: its text and the tools it calls."""
-    return json.dumps([message.get("content") or "", message.get("tool_calls") or []], sort_keys=True)
+def saved_form_of(saved, answer):
+    """Whether `saved`, an assistant message in a request, is the form in which iter saves `answer`.
+
+    Iter appends NOT_DELIVERED_NOTE to the model's text when there is text, keeps only the first
+    tool calls, and may leave out the reasoning. Any other difference means another message."""
+    text, kept = answer.get("content") or "", saved.get("content") or ""
+    calls, kept_calls = answer.get("tool_calls") or [], saved.get("tool_calls") or []
+    return (kept in ((text, text + NOT_DELIVERED_NOTE) if text else (text,))
+            and len(kept_calls) >= min(len(calls), 1) and kept_calls == calls[:len(kept_calls)])
 
 
 def print_answer(message, arguments):
@@ -115,7 +140,9 @@ def print_answer(message, arguments):
 
 def print_session(session, attempts, arguments):
     print(f"\n{'=' * 78}\nSession {session}\n{'=' * 78}")
-    previous, system, cost, answered = [], None, 0.0, set()
+    # unclaimed: the answers of response records not yet found again in a later request. Each
+    # accounts for one assistant message in the history and no more.
+    previous, system, cost, unclaimed = [], None, 0.0, []
     for attempt in sorted(attempts):
         request_id, request, answers = attempts[attempt]
         print(f"\n--- attempt {attempt} · request {request_id[:16]}")
@@ -134,13 +161,19 @@ def print_session(session, attempts, arguments):
         if gone:
             print(f"  [{gone} earlier message{' is' if gone == 1 else 's are'} no longer in this request]")
         for message, doubtful in new:
+            label = {"user": "  to the model", "tool": "  tool result"}.get(message.get("role"))
+            if message.get("role") == "assistant":
+                claimed = next((answer for answer in unclaimed if saved_form_of(message, answer)), None)
+                if claimed is not None:
+                    unclaimed.remove(claimed)
+                    continue
+            elif label is None:
+                continue
             if doubtful:
                 print("  [the next message is equal to another message in view; which of them is new cannot be told]")
-            if message.get("role") == "user":
-                print(entry("  to the model", shown(text_of(message.get("content")), arguments.full)))
-            elif message.get("role") == "tool":
-                print(entry("  tool result", shown(text_of(message.get("content")), arguments.full)))
-            elif message.get("role") == "assistant" and spoken(message) not in answered:
+            if label:
+                print(entry(label, shown(text_of(message.get("content")), arguments.full)))
+            else:
                 print("  [an answer of the model that is in this request but was not seen in any response record:]")
                 print_answer(message, arguments)
         previous = messages
@@ -162,7 +195,7 @@ def print_session(session, attempts, arguments):
             cost += usage.get("cost") or 0
             print(f"  (response {response_id[:16]} · {completion.get('model')} via {completion.get('provider')} · "
                   f"{usage.get('prompt_tokens')} tokens in, {usage.get('completion_tokens')} out)")
-            answered.add(spoken(message))
+            unclaimed.append(message)
             print_answer(message, arguments)
     print(f"\n{len(attempts)} attempts in this session; cost reported by the provider: ${cost:.6f}")
 

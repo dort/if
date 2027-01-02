@@ -137,6 +137,74 @@ class ChangedWindowTests(TranscriptTests):
         self.assertEqual(text.count("model calls shell"), 1)
         self.assertIn("not seen in any response", text)
 
+    def test_a_trim_with_a_rewrite_between_equal_messages_carries_the_most(self):
+        """Codex's case: drop A from A B C A, rewrite C to D, append E. B and the last A are carried."""
+        text = self.session([user(x) for x in "ABCA"], [user(x) for x in "BDAE"])
+        for letter, copies in (("A", 2), ("B", 1), ("C", 1), ("D", 1), ("E", 1)):
+            self.assertEqual(text.count(f"to the model: {letter}\n"), copies, letter)
+        self.assertIn("2 earlier messages are no longer in this request", text)
+
+    def test_the_alignment_carries_as_many_messages_as_any_alignment_can(self):
+        import itertools
+        import random
+        random.seed(7)
+        for _ in range(300):
+            before = [user(random.choice("AB")) for _ in range(random.randint(0, 6))]
+            now = [user(random.choice("AB")) for _ in range(random.randint(0, 6))]
+            new, gone = transcript.what_is_new(before, now)
+            carried = len(now) - len(new)
+            self.assertEqual(gone, len(before) - carried)
+            best = max(size for size in range(min(len(before), len(now)) + 1)
+                       if any([before[i] for i in picked] == [now[j] for j in chosen]
+                              for picked in itertools.combinations(range(len(before)), size)
+                              for chosen in itertools.combinations(range(len(now)), size)))
+            self.assertEqual(carried, best, (before, now))
+
+    def test_an_answer_saved_with_iter_s_note_is_the_same_answer(self):
+        """Iter appends its nondelivery note to the model's text before saving the answer."""
+        answer = dict(CALL, content="reading")
+        saved = dict(answer, content="reading" + transcript.NOT_DELIVERED_NOTE)
+        text = self.session([TASK], [TASK, saved, RESULT], answers=[(1, answer)])
+        self.assertEqual(text.count("model calls shell"), 1)
+        self.assertNotIn("not seen in any response", text)
+
+    def test_the_note_is_the_one_in_iter_s_source(self):
+        source = (Path(__file__).resolve().parents[1] / "iter" / "iter.py").read_text()
+        self.assertIn(json.dumps(transcript.NOT_DELIVERED_NOTE)[1:-1], source)
+
+    def test_an_answer_saved_with_fewer_tool_calls_is_the_same_answer(self):
+        """Iter keeps only the first tool calls of an answer."""
+        second = {"id": "9", "type": "function", "function": {"name": "other", "arguments": "{}"}}
+        answer = dict(CALL, tool_calls=CALL["tool_calls"] + [second])
+        text = self.session([TASK], [TASK, CALL, RESULT], answers=[(1, answer)])
+        self.assertEqual(text.count("model calls shell"), 1)
+        self.assertNotIn("not seen in any response", text)
+
+    def test_an_answer_saved_with_other_text_is_not_taken_for_the_response(self):
+        answer = dict(CALL, content="reading")
+        saved = dict(answer, content="reading, and something the response did not say")
+        text = self.session([TASK], [TASK, saved, RESULT], answers=[(1, answer)])
+        self.assertEqual(text.count("model calls shell"), 2)
+        self.assertIn("not seen in any response", text)
+
+    def test_one_response_accounts_for_one_of_two_equal_answers_in_the_history(self):
+        text = self.session([TASK], [TASK, CALL, RESULT], [TASK, CALL, RESULT, CALL], answers=[(1, CALL)])
+        self.assertEqual(text.count("model calls shell"), 2)
+        self.assertEqual(text.count("not seen in any response"), 1)
+
+    def test_two_responses_account_for_two_equal_answers(self):
+        text = self.session([TASK], [TASK, CALL, RESULT], [TASK, CALL, RESULT, CALL], answers=[(1, CALL), (2, CALL)])
+        self.assertEqual(text.count("model calls shell"), 2)
+        self.assertNotIn("not seen in any response", text)
+
+    def test_the_line_about_equal_messages_is_printed_only_before_a_printed_message(self):
+        text = self.session([TASK], [TASK, CALL, RESULT], [TASK, CALL, RESULT, CALL, RESULT],
+                            answers=[(1, CALL), (2, CALL)])
+        lines = text.splitlines()
+        for number, line in enumerate(lines):
+            if "equal to another message in view" in line:
+                self.assertRegex(lines[number + 1], r"^  (to the model|tool result|\[an answer)", line)
+
     def test_the_first_request_prints_its_whole_window(self):
         text = self.session([user("a"), user("b")])
         self.assertIn("to the model: a", text)
