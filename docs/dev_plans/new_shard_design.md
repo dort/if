@@ -115,9 +115,10 @@ request; a saved call is never made twice.
 
 ## What is still open
 
-1. **The idle intervals.** Which validators are quick and which
-   slow, and the values. With three validators and a threshold of
-   0.1, two must be reasonably quick.
+1. **The idle intervals.** Settled for three validators on 2
+   January 2027 (decision 5): the node's default, 30 seconds and
+   300 seconds. Open for more than three. With three validators
+   and a threshold of 0.1, two must be reasonably quick.
 2. **`quarantine-length`**, the waiting period after a
    withdrawal. It is 10 heights today.
 3. **The fault tolerance threshold**, 0.1 today, and how many
