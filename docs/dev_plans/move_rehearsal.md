@@ -243,6 +243,35 @@ calling the provider for any further request until that response
 is finalized. Then at most one attempt is ever called and
 unpublished. Today the loop goes on.
 
+**As stated, that change fails (Codex, 2 January, 11:57 UTC;
+I ran the probe with the same four results).**
+
+- *An owner's supersede removes the request from the queue and
+  its saved answer is then never published.* With aa's answer
+  saved and unpublished, the next poll holds aa, the owner's
+  supersede of aa and a new attempt bb. The supersede marks aa
+  as answered, the bridge skips it and calls for bb. Stopping the
+  poll at a failed publication therefore still leaves two calls
+  without responses.
+- *A strict barrier never clears.* If no new call may be made
+  while a saved answer is unpublished, and the supersede has
+  taken aa out of the queue, nothing retries aa's publication:
+  bb was blocked in two complete polls although finalization was
+  available.
+- *The bound holds only* for one writer that starts with no
+  backlog, when every new claim waits for the publication of the
+  one before it, across restarts. It says nothing about a backlog
+  that already exists or a restore that loses the barrier.
+
+What a workable version needs, from the same review: the account
+of a claim that is saved and unpublished is kept apart from the
+queue of requests waiting for an answer, so that a supersede ends
+the waiting and does not end the duty to publish; a saved answer
+whose deploy failed or expired is published again in a new
+deploy, and a deploy that timed out may still finalize; and a
+closed attempt becomes visible on the chain without being opened
+again. None of this is designed yet.
+
 **What this does not cover.** A copy that is current except for
 calls whose responses were never published has nothing on the
 chain against it. The bridge cannot see that it is stale and
@@ -258,11 +287,10 @@ In a planned move the old bridge is stopped and drained before
 the copy is taken, so the copy is current and none of this
 applies; the proposal is for restoring from a backup after a
 loss. My recommendation of B stood on the bound of one call,
-which was wrong. It now reads: B together with the change that
-bounds the third row, and the automatic detection of steps 1 to
-4. A remains the only one of the three that does not depend on a
-person recognising a restore. The choice is the owner's and is
-not made.
+which was wrong, and the change I then proposed to restore that
+bound fails as stated. I have no recommendation between A and B
+at present: B needs a publication rule that is not yet designed,
+and A's cost is known. The choice is the owner's and is not made.
 
 ## Alternatives considered
 
