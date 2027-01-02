@@ -3,7 +3,9 @@
 shard/rehearsal/genesis_files.py is loaded by path. No node and no Docker is used."""
 import hashlib
 import importlib.util
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -275,6 +277,96 @@ class NodeConfTests(unittest.TestCase):
         self.assertIn("= 300 seconds", (folder / "rehearsal-validator3.conf").read_text())
         for name in ("rehearsal.conf", "rehearsal-validator2.conf", "rehearsal-validator3.conf"):
             self.assertIn("epoch-length = 50", (folder / name).read_text())
+
+
+STAND_IN_KEYGEN = """#!/bin/sh
+# Stands in for `docker run ... node keygen /k`: asks twice on the terminal, as the node does.
+for argument in "$@"; do case "$argument" in *:/k) folder=${argument%:/k} ;; esac; done
+[ -t 0 ] || { echo "no terminal" >&2; exit 6; }
+printf 'Password: '; read -r first
+printf 'Repeat password: '; read -r second
+printf '%s\n%s\n' "$first" "$second" > "$folder/answers"
+[ "$first" = "$second" ] || { echo "the passwords differ"; exit 1; }
+[ -n "$KEYGEN_FAILS" ] && exit 3
+[ -n "$KEYGEN_WRITES_NOTHING" ] && exit 0
+printf 'encrypted' > "$folder/f1r3fly.key"
+[ -n "$KEYGEN_EMPTY_PUBLIC" ] && : > "$folder/f1r3fly.pub.hex" || printf '04ab' > "$folder/f1r3fly.pub.hex"
+echo 'Success!'
+"""
+
+
+class KeygenTests(unittest.TestCase):
+    """The node's keygen reads its password from a terminal; keygen() answers through a pseudo-terminal."""
+    def setUp(self):
+        self.module = load()
+        self.top = Path(tempfile.mkdtemp())
+        (self.top / "bin").mkdir()
+        (self.top / "bin" / "docker").write_text(STAND_IN_KEYGEN)
+        (self.top / "bin" / "docker").chmod(0o755)
+        self.folder = self.top / "key"
+        self.folder.mkdir()
+        self.old = dict(os.environ)
+        os.environ["PATH"] = f"{self.top / 'bin'}:{os.environ['PATH']}"
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old)))
+
+    def test_both_prompts_are_answered_with_the_password_and_the_files_are_made(self):
+        self.module.keygen(self.folder, "image", "the pass word")
+        self.assertEqual((self.folder / "answers").read_text(), "the pass word\nthe pass word\n")
+        self.assertTrue((self.folder / "f1r3fly.key").stat().st_size)
+
+    def test_a_password_that_holds_the_word_password_is_not_taken_for_a_prompt(self):
+        """Found by the test below: the terminal echoed the answer and the echo counted as a third prompt."""
+        self.module.keygen(self.folder, "image", "my password is Password")
+        self.assertEqual((self.folder / "answers").read_text(), "my password is Password\n" * 2)
+
+    def test_a_keygen_that_fails_is_an_error(self):
+        os.environ["KEYGEN_FAILS"] = "1"
+        with self.assertRaises(RuntimeError):
+            self.module.keygen(self.folder, "image", "p")
+
+    def test_a_keygen_that_succeeds_and_writes_no_key_is_an_error(self):
+        os.environ["KEYGEN_WRITES_NOTHING"] = "1"
+        with self.assertRaises(RuntimeError):
+            self.module.keygen(self.folder, "image", "p")
+
+    def test_an_empty_public_key_file_is_an_error(self):
+        os.environ["KEYGEN_EMPTY_PUBLIC"] = "1"
+        with self.assertRaises(RuntimeError):
+            self.module.keygen(self.folder, "image", "p")
+
+    def test_a_keygen_that_waits_for_something_else_is_stopped_and_is_an_error(self):
+        """Found by breaking the code on purpose: with one prompt unanswered the call never returned."""
+        (self.top / "bin" / "docker").write_text("#!/bin/sh\nprintf 'Continue? '\nread -r answer\n")
+        started = time.monotonic()
+        with self.assertRaises(RuntimeError) as caught:
+            self.module.keygen(self.folder, "image", "p", timeout=2)
+        self.assertIn("did not finish", str(caught.exception))
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_a_keygen_that_keeps_asking_for_the_password_is_stopped(self):
+        (self.top / "bin" / "docker").write_text(
+            "#!/bin/sh\nwhile :; do printf 'Password: '; read -r answer; done\n")
+        with self.assertRaises(RuntimeError):
+            self.module.keygen(self.folder, "image", "p", timeout=2)
+
+    def test_the_password_is_not_put_on_the_command_line(self):
+        (self.top / "bin" / "docker").write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$@" > "$(dirname "$0")/arguments"\n' + STAND_IN_KEYGEN.split("\n", 1)[1])
+        self.module.keygen(self.folder, "image", "secret-password")
+        self.assertNotIn("secret-password", (self.top / "bin" / "arguments").read_text())
+
+    def test_make_keys_makes_the_five_keys_once_and_a_password_file_only_its_owner_reads(self):
+        keys = self.top / "keys"
+        self.module.make_keys(keys, "image")
+        self.assertEqual(sorted(path.name for path in keys.iterdir()),
+                         ["boot", "password.env", "validator1", "validator2", "validator3", "wallet"])
+        self.assertEqual((keys / "password.env").stat().st_mode & 0o777, 0o600)
+        password = (keys / "password.env").read_text().strip().split("=", 1)[1]
+        self.assertGreaterEqual(len(password), 32)
+        self.assertEqual((keys / "boot" / "answers").read_text(), password + "\n" + password + "\n")
+        (keys / "boot" / "answers").write_text("kept")
+        self.module.make_keys(keys, "image")
+        self.assertEqual((keys / "boot" / "answers").read_text(), "kept")
 
 
 class Result:

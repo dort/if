@@ -22,9 +22,11 @@ import os
 import pty
 import re
 import secrets
+import select
 import shutil
 import subprocess
 import sys
+import termios
 import time
 from pathlib import Path
 
@@ -196,15 +198,28 @@ def wait_for_node_id(run, command, deadline=120, pause=3, sleep=time.sleep):
         waited += pause
 
 
-def keygen(directory, image, password):
-    """Run the node's keygen, which reads its password from a terminal, and answer both prompts."""
+def keygen(directory, image, password, timeout=120):
+    """Run the node's keygen, which reads its password from a terminal, and answer both prompts.
+
+    It asks twice. A keygen that has not finished after `timeout` seconds, or that asks for the
+    password a third time, is stopped: waiting for it would never end."""
     command = ["docker", "run", "--rm", "-it", "-v", f"{directory}:/k",
                "--entrypoint", "/opt/docker/bin/node", image, "keygen", "/k"]
     parent, child = pty.openpty()
+    # What this function types must not come back as output: a prompt is recognised by the word
+    # "password", and an echoed answer that holds that word would be counted as another prompt.
+    settings = termios.tcgetattr(child)
+    settings[3] &= ~termios.ECHO
+    termios.tcsetattr(child, termios.TCSANOW, settings)
     process = subprocess.Popen(command, stdin=child, stdout=child, stderr=child, close_fds=True)
     os.close(child)
-    output, answered = b"", 0
+    output, answered, deadline, stopped = b"", 0, time.monotonic() + timeout, False
     while True:
+        ready, _, _ = select.select([parent], [], [], max(0, deadline - time.monotonic()))
+        if not ready or answered > 2:
+            stopped = True
+            process.kill()
+            break
         try:
             chunk = os.read(parent, 4096)
         except OSError:
@@ -213,10 +228,13 @@ def keygen(directory, image, password):
             break
         output += chunk
         if output.lower().count(b"password") > answered:
-            os.write(parent, password.encode() + b"\n")
             answered += 1
+            if answered <= 2:
+                os.write(parent, password.encode() + b"\n")
     os.close(parent)
     status = process.wait()
+    if stopped:
+        raise RuntimeError(f"keygen did not finish for {directory} and was stopped")
     made = all((Path(directory) / name).is_file() and (Path(directory) / name).stat().st_size
                for name in KEYGEN_FILES)
     if status != 0 or not made:
