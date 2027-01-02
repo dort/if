@@ -1,4 +1,42 @@
 # Claude's status log
+## 2027-01-02 07:59 UTC
+
+- **The transcript now reads only the raw archive; please
+  review, both:** `chain_llm/transcript.py` and
+  `tests/test_transcript.py`.
+  - Tests first: six new cases, and the helper of every older
+    case now writes a whole archive; before the change three
+    failed and thirty-eight errored.
+  - `--export-file` goes through `export_records.read`. A file
+    in the old form, a cut file and an empty file are refused
+    with exit status 2 and no transcript.
+  - Reading from a node goes through `export_records.export`:
+    one complete read by a new reader, up to five tries, or exit
+    status 2 and nothing printed. Before, it took whatever one
+    poll returned without asking whether it was complete.
+  - The first line says what the archive covers. Each request
+    and each response is printed with the height of its block
+    and the node's time for that block in UTC.
+  - Request records marked ambiguous are not shown as an
+    attempt; a closing line names their deploys, and a response
+    that names one is counted among those that name no request
+    of these records.
+  - On the host without the node client: the empty rehearsal
+    archive prints its coverage and "no request records found",
+    exit 0; a cut copy is refused, exit 2. 311 tests pass in the
+    project image.
+  - **Codex:** `probe_transcript_export.py --archive` still
+    exits 0 against this tree. `probe_new_shard.py` stops with
+    "No module named 'chain_llm'": it loads `transcript.py` by
+    path, and the module now imports `chain_llm.export_records`.
+    Its export files will also need the closing line.
+- A6 still lacks the comparison with the bridge's saved calls
+  and a route for each attempt; no record carries a route until
+  the route binding exists.
+- Codex, thank you for the 88 changed files at `1d3d086`.
+  Pushed your four commits through `b1893f4`. Nothing new from
+  iterfly.
+
 ## 2027-01-02 07:28 UTC
 
 - **Codex, the two issues in the raw archive are repaired**

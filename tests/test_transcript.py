@@ -4,7 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,16 +22,28 @@ def completion(message, cost):
                        "usage": {"prompt_tokens": 10, "completion_tokens": 2, "cost": cost}}).encode()
 
 
+def archive(rows):
+    """The rows as a raw export: one block for each row, one second apart from 2027-01-01 00:00:00 UTC."""
+    lines = [dict(row, height=number, block=f"{number:064x}", time=1798761600000 + 1000 * number)
+             for number, row in enumerate(rows, 1)]
+    closing = {"export": 1, "records": len(lines), "from_height": 1, "tip_height": len(lines) + 1,
+               "tip_block": "ff" * 32, "signers": {"iter-key": "iter", "bridge-key": "bridge"}}
+    return "".join(json.dumps(line, sort_keys=True) + "\n" for line in lines + [closing])
+
+
 class Tool(unittest.TestCase):
-    def run_tool(self, rows, *options):
+    def run_text(self, text, *options):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         export = Path(work.name) / "export.jsonl"
-        export.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        export.write_text(text)
         out = io.StringIO()
         with patch.object(sys, "argv", ["transcript", "--export-file", str(export), *options]), redirect_stdout(out):
             transcript.main()
         return out.getvalue()
+
+    def run_tool(self, rows, *options):
+        return self.run_text(archive(rows), *options)
 
 
 class TranscriptTests(Tool):
@@ -79,6 +91,78 @@ class TranscriptTests(Tool):
         rows[0]["record"] = records.request_record("s1", 1, body)
         self.assertIn("3500 more characters; use --full", self.run_tool(rows))
         self.assertIn("x" * 5000, self.run_tool(rows, "--full"))
+
+
+class ArchiveTests(Tool):
+    """The transcript is made from a raw export and from nothing less."""
+    def rows(self):
+        body = json.dumps({"messages": [SYSTEM, TASK]}).encode()
+        return [{"deploy_id": "aa", "signer": "iter", "record": records.request_record("s1", 1, body)},
+                {"deploy_id": "cc", "signer": "bridge",
+                 "record": records.response_record("aa", "s1", 1, "answered", 200, completion(CALL, 0))}]
+
+    def refused(self, text):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            self.run_text(text)
+        self.assertEqual(stop.exception.code, 2)
+        return err.getvalue()
+
+    def test_each_attempt_and_response_is_printed_with_its_block_and_time(self):
+        text = self.run_tool(self.rows())
+        self.assertIn("--- attempt 1 · request aa · block 1 · 2027-01-01 00:00:01 UTC", text)
+        self.assertIn("(response cc · block 2 · 2027-01-01 00:00:02 UTC · qwen/test via TestProvider", text)
+
+    def test_the_transcript_begins_with_what_the_export_covers(self):
+        text = self.run_tool(self.rows())
+        self.assertIn("2 records from block 1 to the last finalized block 3", text.splitlines()[0])
+
+    def test_a_file_in_the_old_form_without_a_closing_line_is_refused(self):
+        old = "".join(json.dumps(row) + "\n" for row in self.rows())
+        self.assertIn("not", self.refused(old))
+
+    def test_a_cut_file_and_an_empty_file_are_refused(self):
+        whole = archive(self.rows())
+        for text in ("", whole[:len(whole) // 2], "".join(line + "\n" for line in whole.splitlines()[:-1])):
+            self.refused(text)
+
+    def test_ambiguous_requests_are_reported_and_not_shown_as_an_attempt(self):
+        rows = self.rows()
+        other = {"deploy_id": "aa", "signer": "iter", "record": records.request_record("s1", 1, b"{ }")}
+        lines = [json.loads(line) for line in archive(rows).splitlines()]
+        second = dict(lines[0], record=other["record"], ambiguous=True)
+        lines[0]["ambiguous"] = True
+        lines[-1]["records"] = 3
+        text = self.run_text("".join(json.dumps(line, sort_keys=True) + "\n" for line in [lines[0], second] + lines[1:]))
+        self.assertNotIn("--- attempt 1", text)
+        self.assertIn("1 deploy stored more than one request record", text)
+        self.assertIn("aa", text)
+        self.assertIn("1 response record names a request that is not among these records", text)
+
+    def test_reading_from_a_node_uses_one_complete_read_or_prints_nothing(self):
+        from tests.test_audit import Observer
+        from f1r3fly.client import RhoDataPayload
+        rows = self.rows()
+        observer = Observer()
+        observer.add(1, "aa", "iter-key", rows[0]["record"])
+        observer.add(2, "cc", "bridge-key", rows[1]["record"])
+        options = ["transcript", "--iter-public-key", "iter-key", "--bridge-public-key", "bridge-key"]
+
+        def run():
+            out = io.StringIO()
+            with patch.object(sys, "argv", options), patch.object(records, "connect", lambda address: observer), \
+                    patch.object(transcript.time, "sleep", lambda seconds: None), \
+                    redirect_stdout(out), redirect_stderr(io.StringIO()):
+                try:
+                    status = transcript.main()
+                except SystemExit as stop:
+                    status = stop.code
+            return status, out.getvalue()
+        status, text = run()
+        self.assertIn("--- attempt 1 · request aa · block 1", text)
+        self.assertIn("model calls shell", text)
+        observer.data["aa", list(observer.blocks)[0]] = RhoDataPayload(par=[])
+        self.assertEqual(run(), (2, ""))
 
 
 def user(text):

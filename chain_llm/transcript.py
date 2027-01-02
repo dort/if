@@ -1,8 +1,10 @@
 """Print the conversations between iter and the model as readable text.
 
-The source is the request and response records: read from the observer, or
-from a file of exported records (one JSON object per line with the fields
-"deploy_id", "signer" ("iter" or "bridge") and "record").
+The source is a raw export of the request and response records
+(chain_llm.export_records): a saved one, or one made now from the observer.
+Either way it is a whole export from one complete read, or no transcript is
+printed (exit status 2). Each request and response is printed with the height
+of its block and the time the node gives for that block.
 
 Every request carries iter's whole history, so most of a request repeats the
 one before it. For each attempt this prints only what is new: the messages
@@ -37,7 +39,12 @@ Options:
 """
 import argparse
 import base64
+import datetime
 import json
+import sys
+import time
+
+from chain_llm import export_records
 
 SHORTENED_CHARACTERS = 1500
 REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_details")
@@ -45,18 +52,41 @@ REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_details")
 NOT_DELIVERED_NOTE = "\n[NOT DELIVERED TO ANY CHANNEL. IF THIS WAS INTENDED AS COMMUNICATION, USE send.]"
 
 
+READS_FROM_NODE = 5
+
+
 def from_observer(arguments):
+    """The rows and closing line of an export made now from the observer: one complete read, or nothing."""
     from chain_llm import records  # needs the node client; reading an export file does not
     observer = records.connect(arguments.observer_grpc_address)
     signers = {arguments.iter_public_key: "iter", arguments.bridge_public_key: "bridge"}
-    found = records.FinalizedRecords(observer, list(signers), arguments.start_height).poll()
-    return [(deploy_id, signers[signer], record) for deploy_id, signer, record in found]
+    for attempt in range(READS_FROM_NODE):
+        try:
+            return export_records.read(export_records.export(observer, signers, arguments.start_height))
+        except export_records.Incomplete as problem:
+            waits = str(problem)
+            time.sleep(6 if attempt + 1 < READS_FROM_NODE else 0)
+    sys.exit(stop(f"no transcript: after {READS_FROM_NODE} reads the last one still waited for: {waits}"))
 
 
 def from_export(path):
     with open(path, encoding="utf-8") as file:
-        rows = [json.loads(line) for line in file if line.strip()]
-    return [(row["deploy_id"], row["signer"], row["record"]) for row in rows]
+        text = file.read()
+    try:
+        return export_records.read(text)
+    except ValueError as problem:
+        sys.exit(stop(f"no transcript: {path} is {problem}"))
+
+
+def stop(message):
+    print(message, file=sys.stderr)
+    return 2
+
+
+def placed(row):
+    """Where and when a record was finalized: its block's height and the time the node gives for the block."""
+    moment = datetime.datetime.fromtimestamp(row["time"] / 1000, datetime.timezone.utc)
+    return f"block {row['height']} · {moment:%Y-%m-%d %H:%M:%S} UTC"
 
 
 def text_of(content):
@@ -169,8 +199,8 @@ def messages_of(request):
 
 
 def print_session(session, attempts, arguments):
-    """`attempts` maps an attempt number to its request records in the order they were read:
-    [(request deploy ID, record, [(response deploy ID, record)])]. Usually there is one."""
+    """`attempts` maps an attempt number to its request records in the order of the export:
+    [(request row, [response rows])], rows as export_records.read returns them. Usually there is one."""
     print(f"\n{'=' * 78}\nSession {session}\n{'=' * 78}")
     # unclaimed: the answers of response records not yet found again in a later request. Each
     # accounts for one assistant message in the history and no more.
@@ -182,12 +212,13 @@ def print_session(session, attempts, arguments):
         requests = attempts[attempt]
         request_count += len(requests)
         if len(requests) > 1:
-            same = len({record.get("body") for _, record, _ in requests}) == 1
+            same = len({row["record"].get("body") for row, _ in requests}) == 1
             print(f"\n  [{len(requests)} request records for attempt {attempt}, with "
                   f"{'the same bytes' if same else 'different bytes'}: each is shown; they are one attempt, "
                   "and how many calls the provider received is not shown by these records]")
-        for request_id, request, answers in requests:
-            print(f"\n--- attempt {attempt} · request {request_id[:16]}")
+        for request_row, answers in requests:
+            request_id, request = request_row["deploy_id"], request_row["record"]
+            print(f"\n--- attempt {attempt} · request {request_id[:16]} · {placed(request_row)}")
             try:
                 messages = messages_of(request)
             except ValueError:
@@ -222,23 +253,24 @@ def print_session(session, attempts, arguments):
             previous = messages
             if not answers:
                 print("  [no response record]")
-            for response_id, response in answers:
+            for response_row in answers:
+                response_id, response = response_row["deploy_id"], response_row["record"]
                 response_count += 1
                 responses_of[attempt] = responses_of.get(attempt, 0) + 1
                 raw = base64.b64decode(response.get("body", ""))
                 if response.get("outcome") != "answered" or response.get("status") != 200:
-                    print(f"  [response {response_id[:16]}: outcome {response.get('outcome')}, HTTP {response.get('status')}] "
+                    print(f"  [response {response_id[:16]} · {placed(response_row)}: outcome {response.get('outcome')}, HTTP {response.get('status')}] "
                           + shown(raw.decode("utf-8", "replace"), arguments.full))
                     continue
                 try:
                     completion = json.loads(raw)
                     message = completion["choices"][0]["message"]
                 except (ValueError, LookupError, TypeError):
-                    print(f"  [response {response_id[:16]} is not a chat completion] " + shown(raw.decode("utf-8", "replace"), arguments.full))
+                    print(f"  [response {response_id[:16]} · {placed(response_row)} is not a chat completion] " + shown(raw.decode("utf-8", "replace"), arguments.full))
                     continue
                 usage = completion.get("usage") or {}
                 costs.setdefault(attempt, []).append(usage.get("cost") or 0)
-                print(f"  (response {response_id[:16]} · {completion.get('model')} via {completion.get('provider')} · "
+                print(f"  (response {response_id[:16]} · {placed(response_row)} · {completion.get('model')} via {completion.get('provider')} · "
                       f"{usage.get('prompt_tokens')} tokens in, {usage.get('completion_tokens')} out)")
                 unclaimed.append(message)
                 print_answer(message, arguments)
@@ -276,27 +308,39 @@ def main():
     if not arguments.export_file and not (arguments.iter_public_key and arguments.bridge_public_key):
         parser.error("give --export-file, or --iter-public-key and --bridge-public-key")
 
-    found = from_export(arguments.export_file) if arguments.export_file else from_observer(arguments)
-    answers = {}  # request deploy ID -> [(response deploy ID, record)]
-    for deploy_id, signer, record in found:
-        if signer == "bridge" and record.get("kind") == "response":
-            answers.setdefault(record.get("request"), []).append((deploy_id, record))
-    sessions = {}  # session -> {attempt: [(request deploy ID, record, responses)]}, in the order sessions first appear
-    known = set()
-    for deploy_id, signer, record in found:
-        if signer == "iter" and record.get("kind") == "request":
-            known.add(deploy_id)
-            if arguments.session in (None, record.get("session")):
-                sessions.setdefault(record.get("session"), {}).setdefault(record.get("attempt"), []).append(
-                    (deploy_id, record, answers.get(deploy_id, [])))
+    rows, closing = from_export(arguments.export_file) if arguments.export_file else from_observer(arguments)
+    print(f"{closing['records']} record{'' if closing['records'] == 1 else 's'} from block {closing['from_height']} "
+          f"to the last finalized block {closing['tip_height']} ({closing['tip_block'][:16]})")
+    answers = {}  # request deploy ID -> [response rows]
+    for row in rows:
+        if row["signer"] == "bridge" and row["record"].get("kind") == "response":
+            answers.setdefault(row["record"].get("request"), []).append(row)
+    sessions = {}  # session -> {attempt: [(request row, response rows)]}, in the order sessions first appear
+    known, ambiguous = set(), []
+    for row in rows:
+        record = row["record"]
+        if row["signer"] != "iter" or record.get("kind") != "request":
+            continue
+        if row.get("ambiguous"):
+            # Nothing can refer to one of several request records of a deploy: none of them is an attempt.
+            ambiguous += [row["deploy_id"]] if row["deploy_id"] not in ambiguous else []
+            continue
+        known.add(row["deploy_id"])
+        if arguments.session in (None, record.get("session")):
+            sessions.setdefault(record.get("session"), {}).setdefault(record.get("attempt"), []).append(
+                (row, answers.get(row["deploy_id"], [])))
     for session, attempts in sessions.items():
         print_session(session, attempts, arguments)
     if not sessions:
         print("no request records found")
+    if ambiguous:
+        print(f"\n{len(ambiguous)} deploy{'' if len(ambiguous) == 1 else 's'} stored more than one request record; "
+              f"none of those records is shown as an attempt: " + ", ".join(deploy_id[:16] for deploy_id in ambiguous))
     orphans = sum(len(responses) for request_id, responses in answers.items() if request_id not in known)
     if orphans:
         print(f"\n{orphans} response record{' names' if orphans == 1 else 's name'} a request that is not among these records")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
