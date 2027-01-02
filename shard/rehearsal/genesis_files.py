@@ -17,6 +17,7 @@ file that the node reads with --validator-private-key-path; its password is
 in KEYS_DIR/password.env and reaches the node through its environment, where
 `docker inspect` shows it. That is acceptable for a rehearsal only.
 """
+import hashlib
 import os
 import pty
 import re
@@ -36,6 +37,8 @@ PUBLIC_KEY = re.compile(r"04[0-9a-f]{128}")
 NODE_ID_LINE = re.compile(r"Local peer node: rnode://([0-9a-f]+)@")
 KEYGEN_FILES = ("f1r3fly.key", "f1r3fly.pub.hex")
 EPOCH_LENGTH = 50
+# docker/conf/default.conf of f1r3node-rust at the commit shard/up.sh names.
+DEFAULT_CONF_SHA256 = "92afd2f79c53781ca3dd4edd6382148f30dbeb751d18fadd9e9eaa9ad7e62e75"
 # Seconds without a finalized block after which a validator proposes one. Validator 1 keeps the
 # node's default (4.5 seconds) and so sets the pace while it runs; the others step in later. Tried
 # on the test shard on 1 January 2027: 1.09 blocks for each height against about 3 with all three
@@ -57,7 +60,7 @@ def node_conf(default_text, epoch_length, idle_interval):
     if not is_positive(epoch_length) or not (idle_interval is None or is_positive(idle_interval)):
         raise ValueError("the epoch length and the idle interval must be whole numbers above 0")
     epoch, heartbeat = "    epoch-length = 10\n", "  heartbeat {\n    enabled = true\n  }\n"
-    if default_text.count(epoch) != 1 or default_text.count("epoch-length") != 1:
+    if default_text.splitlines(keepends=True).count(epoch) != 1 or default_text.count("epoch-length") != 1:
         raise ValueError("the configuration does not have exactly one line 'epoch-length = 10'")
     text = default_text.replace(epoch, f"    epoch-length = {epoch_length}\n")
     if idle_interval is None:
@@ -68,11 +71,19 @@ def node_conf(default_text, epoch_length, idle_interval):
                                    f"    stale-recovery-min-interval = {idle_interval} seconds\n  }}\n")
 
 
-def write_node_confs(folder):
+def write_node_confs(folder, expected_sha256=None):
     """rehearsal.conf for the nodes that keep the node's default interval, and one file for each
-    validator in IDLE_INTERVALS, all made from default.conf in the same folder."""
+    validator in IDLE_INTERVALS, all made from default.conf in the same folder.
+
+    default.conf must be, byte for byte, the file these substitutions were written for. A line
+    found by its text can sit inside a comment, and a setting can be overridden further down; the
+    digest of the whole file rules both out. When the pinned upstream commit changes, the new
+    file is read, node_conf is checked against it, and DEFAULT_CONF_SHA256 is changed with it."""
     folder = Path(folder)
-    default_text = (folder / "default.conf").read_text()
+    default = (folder / "default.conf").read_bytes()
+    if hashlib.sha256(default).hexdigest() != (expected_sha256 or DEFAULT_CONF_SHA256):
+        raise ValueError(f"{folder / 'default.conf'} is not the file of the pinned upstream commit. Nothing was written")
+    default_text = default.decode()
     texts = {"rehearsal.conf": node_conf(default_text, EPOCH_LENGTH, None)}
     for name, seconds in IDLE_INTERVALS.items():
         texts[f"rehearsal-{name}.conf"] = node_conf(default_text, EPOCH_LENGTH, seconds)

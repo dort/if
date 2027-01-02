@@ -1,6 +1,7 @@
 """The rehearsal chain's genesis files and the reading of the bootstrap node's identity.
 
 shard/rehearsal/genesis_files.py is loaded by path. No node and no Docker is used."""
+import hashlib
 import importlib.util
 import tempfile
 import unittest
@@ -230,11 +231,43 @@ class NodeConfTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.conf(DEFAULT_CONF, epoch, interval)
 
+    def folder_with(self, text):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "default.conf").write_text(text)
+        return folder
+
+    def test_a_default_file_that_is_not_the_one_this_was_written_for_is_refused_and_nothing_is_written(self):
+        """Codex's cases: the substitution matched inside a comment, and beside a second heartbeat setting."""
+        module = load()
+        known = hashlib.sha256(DEFAULT_CONF.encode()).hexdigest()
+        altered = (DEFAULT_CONF.replace("    epoch-length = 10", "#    epoch-length = 10"),
+                   DEFAULT_CONF + "casper.heartbeat.enabled = false\n",
+                   DEFAULT_CONF.replace("  genesis-block-data {", "  heartbeat {\n    enabled = false\n  }\n\n  genesis-block-data {"),
+                   DEFAULT_CONF.replace("casper {", "/* casper {").replace("\n}\n", "\n} */\n"),
+                   DEFAULT_CONF + "\n", "")
+        for text in altered:
+            folder = self.folder_with(text)
+            with self.assertRaises(ValueError):
+                module.write_node_confs(folder, known)
+            self.assertEqual([path.name for path in folder.iterdir()], ["default.conf"], text[-60:])
+
+    def test_the_epoch_line_inside_a_comment_is_not_the_epoch_line(self):
+        with self.assertRaises(ValueError):
+            self.conf(DEFAULT_CONF.replace("    epoch-length = 10", "#    epoch-length = 10"), 50, None)
+
+    def test_the_pinned_digest_is_that_of_upstream_s_file_when_it_is_here(self):
+        module = load()
+        upstream = PATH.parent / "upstream" / "docker" / "conf" / "default.conf"
+        if not upstream.exists():
+            self.skipTest("upstream's files are fetched by up.sh and are not in this checkout")
+        self.assertEqual(hashlib.sha256(upstream.read_bytes()).hexdigest(), module.DEFAULT_CONF_SHA256)
+        for interval in (None, 30):
+            self.assertIn("epoch-length = 50", module.node_conf(upstream.read_text(), 50, interval))
+
     def test_the_files_written_give_each_node_its_interval(self):
         module = load()
-        folder = Path(tempfile.mkdtemp())
-        (folder / "default.conf").write_text(DEFAULT_CONF)
-        module.write_node_confs(folder)
+        folder = self.folder_with(DEFAULT_CONF)
+        module.write_node_confs(folder, hashlib.sha256(DEFAULT_CONF.encode()).hexdigest())
         self.assertEqual(sorted(path.name for path in folder.iterdir()),
                          ["default.conf", "rehearsal-validator2.conf", "rehearsal-validator3.conf", "rehearsal.conf"])
         self.assertNotIn("stale-recovery", (folder / "rehearsal.conf").read_text())
