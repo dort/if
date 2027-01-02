@@ -89,10 +89,12 @@ def well_formed_call(call):
     if type(call.get("status")) is not int or not isinstance(call.get("response"), str):
         return False
     try:
-        base64.b64decode(call["response"], validate=True)
+        answer = base64.b64decode(call["response"], validate=True)
     except (binascii.Error, ValueError):
         return False
-    return True
+    # Several texts can decode to the same bytes. The bridge decodes the saved answer and encodes the
+    # bytes again for the response record, so only the text it writes itself compares with a response.
+    return base64.b64encode(answer).decode() == call["response"]
 
 
 def digest_of(request):

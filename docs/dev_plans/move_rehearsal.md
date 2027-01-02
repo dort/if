@@ -158,6 +158,72 @@ taken as steps between A5 and A8):
 - A separate clean run, with one arrival for each expected call,
   shows continuity. A safe hold alone does not.
 
+## The bridge's check of a restored copy: proposal, 2 January 2027
+
+Not built. For review by Codex and iterfly, and one choice for the
+owner at the end.
+
+**What goes wrong today** (Codex's probe, reproduced): a bridge
+started from a copy of its state that is older than the chain has
+no file in `calls/` for an attempt it already called the provider
+for, so it calls again; it has lost `unresolved.json`, so a hold
+is gone and the next attempt is sent.
+
+**What the chain can and cannot tell a starting bridge.**
+
+| State of an attempt when the copy was taken | Is there evidence on the chain? |
+|---|---|
+| Called, and a response record published | Yes: the bridge's own response names the request |
+| Called, outcome unknown, response record published | Yes: the response's outcome is unknown, and no supersede follows |
+| Claimed or called, and no response record yet published | **No.** The claim exists only in the bridge's state |
+
+The bridge answers one request at a time, so the third row is at
+most one attempt.
+
+**Proposed mechanism.** At every start, before anything is
+answered, the bridge reads every record from its first height in
+one complete read (it already must, to know what is superseded)
+and compares with its own files:
+
+1. *Stale state is detected.* A response record signed by the
+   bridge for an attempt that has no file in `calls/` shows that
+   the state is older than the chain. So does a response with
+   outcome unknown, not superseded, whose request is not in
+   `unresolved.json`.
+2. *On stale state the bridge calls the provider for nothing
+   that was already on the chain.* It writes a file in `calls/`
+   for every attempt the chain shows as answered or unknown,
+   marked as rebuilt from the chain, holding the digest of the
+   request the response names. It restores the holds. Every
+   request record at or below the height read at start that has
+   no response is published as outcome unknown and held: the
+   bridge cannot tell whether it was the one in flight.
+3. *A later request for a rebuilt attempt* is rejected if its
+   bytes differ, and otherwise answered from the response record
+   on the chain, whose bytes are the provider's answer. The
+   provider is not called.
+4. *Requests that appear after the start* are new and are
+   handled as now.
+
+**What this does not cover.** A copy that is current except for
+the one claim in flight (taken after the last published response
+and before the next) has nothing on the chain against it. The
+bridge cannot see that it is stale and would call the provider
+once more for that attempt.
+
+| Way to close that | Cost | What it gives |
+|---|---|---|
+| **A. A claim record on the chain before each call** | One more deploy and its wait for finality before every provider call, for ever; more chain growth | Nothing about a call is held only in the bridge's state. A bridge can be rebuilt from the chain alone |
+| **B. The operator says so** (recommended): a start option `--state-restored`, which makes step 2 apply even when nothing on the chain shows staleness | None in ordinary running. A person must remember it when restoring from a backup | Closes the gap for any restore that is known to be one |
+| C. Leave it | None | At most one repeated call after a restore from a copy taken in that one interval |
+
+In a planned move the old bridge is stopped and drained before
+the copy is taken, so the copy is current and none of this
+applies; the proposal is for restoring from a backup after a
+loss. I recommend B with the automatic detection of steps 1 to 4,
+because A charges every call for a case that arises only when a
+machine is lost.
+
 ## Alternatives considered
 
 | Choice | Alternative | Why not |

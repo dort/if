@@ -250,6 +250,17 @@ class NoComparisonTests(Tool):
             self.save("s1.1.json", saved)
             self.assert_none()
 
+    def test_a_saved_answer_in_an_encoding_the_bridge_does_not_write(self):
+        """Codex's case: e30= and e31= both decode to {}; the bridge writes e30= and publishes e30=."""
+        self.assertEqual(base64.b64decode("e31=", validate=True), base64.b64decode("e30=", validate=True))
+        altered = dict(call(reply=b"{}"), response="e31=")
+        self.save("s1.1.json", altered)
+        self.assert_none()
+        self.assert_none(rows=[request("aa", 1), response("bb", "aa", 1, body=b"{}")])
+        copied = response("bb", "aa", 1, body=b"{}")
+        copied["record"]["body"] = "e31="
+        self.assert_none(rows=[request("aa", 1), copied])
+
     def test_a_file_in_the_calls_folder_whose_name_is_not_a_session_and_an_attempt(self):
         for name in ("s1.json", "s1.x.json", "s1.1.txt", "s1.-1.json", "s 1.1.json", "s1.01.json"):
             for path in (self.work / "state" / "calls").iterdir():
