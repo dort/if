@@ -174,7 +174,9 @@ def print_session(session, attempts, arguments):
     print(f"\n{'=' * 78}\nSession {session}\n{'=' * 78}")
     # unclaimed: the answers of response records not yet found again in a later request. Each
     # accounts for one assistant message in the history and no more.
-    previous, system, cost, unclaimed, request_count = [], None, 0.0, [], 0
+    previous, system, unclaimed, request_count = [], None, [], 0
+    costs = {}  # attempt -> the cost reported in each of its response records that is a completion
+    response_count = 0
     for attempt in sorted(attempts):
         requests = attempts[attempt]
         request_count += len(requests)
@@ -220,6 +222,7 @@ def print_session(session, attempts, arguments):
             if not answers:
                 print("  [no response record]")
             for response_id, response in answers:
+                response_count += 1
                 raw = base64.b64decode(response.get("body", ""))
                 if response.get("outcome") != "answered" or response.get("status") != 200:
                     print(f"  [response {response_id[:16]}: outcome {response.get('outcome')}, HTTP {response.get('status')}] "
@@ -232,13 +235,23 @@ def print_session(session, attempts, arguments):
                     print(f"  [response {response_id[:16]} is not a chat completion] " + shown(raw.decode("utf-8", "replace"), arguments.full))
                     continue
                 usage = completion.get("usage") or {}
-                cost += usage.get("cost") or 0
+                costs.setdefault(attempt, []).append(usage.get("cost") or 0)
                 print(f"  (response {response_id[:16]} · {completion.get('model')} via {completion.get('provider')} · "
                       f"{usage.get('prompt_tokens')} tokens in, {usage.get('completion_tokens')} out)")
                 unclaimed.append(message)
                 print_answer(message, arguments)
+    total = sum(sum(reported) for reported in costs.values())
     print(f"\n{len(attempts)} attempt{'' if len(attempts) == 1 else 's'} in this session, {request_count} request "
-          f"record{'' if request_count == 1 else 's'}; cost reported by the provider: ${cost:.6f}")
+          f"record{'' if request_count == 1 else 's'}; cost reported in its {response_count} response "
+          f"record{'' if response_count == 1 else 's'}: ${total:.6f}")
+    repeated = sum(1 for reported in costs.values() if len(reported) > 1)
+    if repeated:
+        # Two response records for one attempt can be one call whose saved answer was recorded
+        # twice, or two calls. The records are the same in both cases.
+        least = sum(max(reported) for reported in costs.values())
+        print(f"{repeated} attempt{' has' if repeated == 1 else 's have'} more than one response record. These records "
+              f"do not show whether the provider was called once or more for such an attempt, so what was "
+              f"charged is between ${least:.6f} and ${total:.6f}")
 
 
 def main():

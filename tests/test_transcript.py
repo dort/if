@@ -61,7 +61,8 @@ class TranscriptTests(Tool):
         self.assertIn("qwen/test via TestProvider · 10 tokens in, 2 out", text)
         self.assertIn("outcome answered, HTTP 429] rate limited", text)
         self.assertIn("[no response record]", text)
-        self.assertIn("4 attempts in this session, 4 request records; cost reported by the provider: $0.003000", text)
+        self.assertIn("4 attempts in this session, 4 request records; cost reported in its 3 response records: $0.003000", text)
+        self.assertNotIn("more than one response record", text)
         self.assertNotIn("the system prompt", text)
         self.assertNotIn("the file is notes.txt", text)
 
@@ -273,6 +274,30 @@ class RequestRecordsTests(Tool):
         self.assertIn("2 request records for attempt 1", text)
         self.assertIn("the same bytes", text)
         self.assertIn("1 attempt in this session, 2 request records", text)
+
+    def test_the_cost_of_one_response_for_each_attempt_is_labelled_as_a_sum_over_responses(self):
+        text = self.run_tool(self.rows_for(("aa",)))
+        self.assertIn("cost reported in its 1 response record: $0.000000", text)
+
+    def test_two_responses_for_one_attempt_give_a_range_not_one_sum(self):
+        """The records cannot show whether the provider charged once or twice (Codex's case)."""
+        rows = self.rows_for(("aa", "bb"))
+        rows[-1]["record"] = records.response_record("aa", "s1", 1, "answered", 200, completion(CALL, 0.003))
+        rows.append({"deploy_id": "dd", "signer": "bridge",
+                     "record": records.response_record("bb", "s1", 1, "answered", 200, completion(CALL, 0.003))})
+        text = self.run_tool(rows)
+        self.assertIn("cost reported in its 2 response records: $0.006000", text)
+        self.assertIn("1 attempt has more than one response record", text)
+        self.assertIn("between $0.003000 and $0.006000", text)
+        self.assertNotIn("cost reported by the provider", text)
+
+    def test_two_responses_to_one_request_also_give_a_range(self):
+        rows = self.rows_for(("aa",))
+        rows[-1]["record"] = records.response_record("aa", "s1", 1, "answered", 200, completion(CALL, 0.001))
+        rows.append({"deploy_id": "dd", "signer": "bridge",
+                     "record": records.response_record("aa", "s1", 1, "answered", 200, completion(CALL, 0.004))})
+        text = self.run_tool(rows)
+        self.assertIn("between $0.004000 and $0.005000", text)
 
     def test_a_second_request_with_other_bytes_is_flagged_as_different(self):
         rows = self.rows_for(("aa", "bb"))
