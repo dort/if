@@ -399,6 +399,80 @@ It also adds one small record and one deploy's fee for every call.
 5. What reads the chain between "finalized" and "reads again" in
    rule 1, and what a supersede arriving in that interval does.
 
+## Option A after Codex's review: the order of claims does not hold (2 January 2027, 13:57 UTC)
+
+Codex's review is `dort/f1t3r`
+`docs/handoffs/claude_move_rehearsal_review_by_codex.md`, section
+"Can a finalized claim change rank?", with
+`failure_tests/probe_first_claim.py`, which I ran against this
+tree with the same four results. **Rules 2 and 5 above do not
+stand as written.** Nothing was built on them.
+
+**Why "the first claim" is not one thing.** I defined it by block
+height, block hash and position, read from finalized blocks. The
+reader takes, for each deploy, the one block that the node's
+finalization status names for it. A deploy can be in several
+blocks of one height.
+
+- With one claim in two sibling blocks and another claim in a
+  third, changing only which block the node names for the first
+  changed which claim ranked first, in all six orders of parents.
+- A complete read returned one claim first; a later complete read,
+  after another parent became visible, returned the other first.
+- With the status naming a block that was not an ancestor, a read
+  reported itself complete and returned no claim at all.
+
+The node's source freezes that block at settlement on each node
+from what that node then sees. Nothing read so far shows that two
+nodes, or one node before and after a restore, freeze the same
+one. The probe shows that the rule depends on those answers, not
+that consensus produces such histories. So a winner chosen by
+readers sorting what they see can differ between two live
+processes and can change after a call has been made.
+
+**A publication race even with a stable winner.** Pause the
+winner just before it calls. Another live process with no saved
+answer publishes unknown under rule 3. The winner resumes and
+publishes answered. One call, two responses for one request. A
+claim carrying another run's mark does not show that run to be
+dead.
+
+**Rule 5 cannot rebuild the allowance.** Five identical release
+records gave opposite sixth decisions, because the records do not
+carry the time of each decision, the order of calls or the step
+they counted against. A hold needs the earlier refusal as well as
+the hold to rebuild.
+
+**What a sound version of A needs** (from the review, in my
+words):
+
+1. *One choice made on the chain*, not by readers: a contract that
+   grants an attempt to the first deploy that asks and answers
+   every later one "already granted to this deploy". The settled
+   result names the winner, bound to the claim deploy, the request
+   ID, the attempt and the digest of the bytes. This is the kind
+   of grant that the port in `dort/f1t3r` builds; the present
+   bridge writes records only and has no contract.
+2. One well-formed claim for each claim deploy; a read that cannot
+   account for a finalized claim stops.
+3. After the grant is settled, a fresh complete read, and the
+   request, any published answer, the owner's closure, holds and
+   decided releases are checked again before the call. The local
+   exclusive file before the call stays.
+4. Who may publish the response for a granted attempt is stated:
+   a process that did not win does not publish unknown for a
+   winner that may be alive.
+5. Release decisions that carry what is needed to replay them.
+
+**Where that leaves the three options.**
+
+| | State |
+|---|---|
+| A, by ordering claims as readers see them | Withdrawn |
+| A, by a grant decided on the chain | Sound in outline, and a different size of work: it is part of what the port to Rholang is for |
+| B, the operator declares a restore | Depends on a person recognising the restore. The owner has said that a person takes part in recovery. It needs the bridge, once told, to call for nothing that was on the chain at that moment and to publish nothing but holds until the owner decides each one |
+| C | Excluded by the owner |
+
 ## Alternatives considered
 
 | Choice | Alternative | Why not |
