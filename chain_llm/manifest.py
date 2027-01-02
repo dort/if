@@ -15,16 +15,30 @@ read, or a manifest is empty, cut short or altered.
 A manifest is one JSON object per line, ordered by path, and a last line that
 counts the entries. A text without that last line, or whose count is wrong, is
 not a manifest: an empty or truncated file never compares as equal to anything.
-Symbolic links are listed with their target and not followed. Owner and times
-are not recorded; a copy to another machine changes them.
+A manifest whose lines are not exactly as `take` writes them is refused too:
+a field twice, a number of another type, a missing or extra field, a digest
+that is not 64 hexadecimal digits, lines out of order.
+
+What equality covers: the folder's own permission bits (the entry "."), every
+path, its kind, permission bits, a file's size and bytes, a symbolic link's
+target (not followed), a special file's kind, and which names inside the
+folder are one file. What it does not cover: owner, group, times, extended
+attributes, and names outside the folder that share a file with one inside.
 """
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 
-VERSION = 1
+VERSION = 2
+MODE = re.compile(r"0o[0-7]{1,4}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+KINDS = {stat.S_IFIFO: "fifo", stat.S_IFSOCK: "socket", stat.S_IFCHR: "character device",
+         stat.S_IFBLK: "block device"}
+FIELDS = {"file": {"path", "type", "mode", "size", "sha256"}, "directory": {"path", "type", "mode"},
+          "symlink": {"path", "type", "target"}, "other": {"path", "type", "mode", "kind"}}
 
 
 def digest(path):
@@ -35,64 +49,121 @@ def digest(path):
     return sha.hexdigest()
 
 
-def entry_for(path, relative):
-    status = os.lstat(path)
+def entry_for(path, relative, status):
+    mode = oct(stat.S_IMODE(status.st_mode))
     entry = {"path": relative}
     if stat.S_ISLNK(status.st_mode):
         entry.update(type="symlink", target=os.readlink(path))
     elif stat.S_ISDIR(status.st_mode):
-        entry.update(type="directory", mode=oct(stat.S_IMODE(status.st_mode)))
+        entry.update(type="directory", mode=mode)
     elif stat.S_ISREG(status.st_mode):
-        entry.update(type="file", mode=oct(stat.S_IMODE(status.st_mode)), size=status.st_size, sha256=digest(path))
+        entry.update(type="file", mode=mode, size=status.st_size, sha256=digest(path))
     else:
-        entry.update(type="other")
+        entry.update(type="other", mode=mode, kind=KINDS.get(stat.S_IFMT(status.st_mode), "unknown"))
     return entry
 
 
 def take(root):
-    """The manifest of `root` as text. Anything that cannot be read raises; no partial manifest is returned."""
+    """The manifest of `root` as text. Anything that cannot be read raises; no partial manifest is returned.
+
+    The folder itself is the entry ".". Regular files that are one file under several names
+    within the folder each carry "linked", the list of those names: a copy that makes them
+    separate files with equal bytes is a different folder, because a later write reaches one."""
     root = os.fspath(root)
     if not os.path.isdir(root):
         raise NotADirectoryError(f"{root} is not a folder")
-    found = []
+    found = [entry_for(root, ".", os.lstat(root))]
+    names_of = {}
 
     def walk(folder, prefix):
         with os.scandir(folder) as listing:
             names = sorted(item.name for item in listing)
         for name in names:
             path, relative = os.path.join(folder, name), prefix + name
-            entry = entry_for(path, relative)
+            status = os.lstat(path)
+            entry = entry_for(path, relative, status)
             found.append(entry)
+            if entry["type"] == "file" and status.st_nlink > 1:
+                names_of.setdefault((status.st_dev, status.st_ino), []).append(entry)
             if entry["type"] == "directory":
                 walk(path, relative + "/")
     walk(root, "")
+    for group in names_of.values():
+        if len(group) > 1:
+            for entry in group:
+                entry["linked"] = sorted(member["path"] for member in group)
     found.sort(key=lambda entry: entry["path"])
     lines = [json.dumps(entry, sort_keys=True) for entry in found]
     lines.append(json.dumps({"manifest": VERSION, "entries": len(found)}, sort_keys=True))
     return "".join(line + "\n" for line in lines)
 
 
+def no_repeated_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("a field is given twice")
+    return fields
+
+
+def is_count(value):
+    return type(value) is int and value >= 0
+
+
+def entry_problem(item):
+    """What is wrong with one entry's fields and values, or None."""
+    if not isinstance(item, dict) or item.get("type") not in FIELDS:
+        return "an entry has no known type"
+    linked = item.get("linked")
+    if set(item) - {"linked"} != FIELDS[item["type"]] or ("linked" in item and item["type"] != "file"):
+        return "an entry does not have exactly the fields of its type"
+    if not isinstance(item["path"], str) or not item["path"]:
+        return "an entry has no path"
+    if "mode" in item and not (isinstance(item["mode"], str) and MODE.fullmatch(item["mode"])):
+        return "a mode is not permission bits in octal"
+    if item["type"] == "file" and not (is_count(item["size"]) and isinstance(item["sha256"], str)
+                                       and SHA256.fullmatch(item["sha256"])):
+        return "a file's size or digest is not well formed"
+    if item["type"] == "symlink" and not isinstance(item["target"], str):
+        return "a symbolic link's target is not text"
+    if item["type"] == "other" and item["kind"] not in set(KINDS.values()) | {"unknown"}:
+        return "a special file's kind is not known"
+    if linked is not None and not (isinstance(linked, list) and len(linked) > 1 and linked == sorted(set(linked))
+                                   and all(isinstance(name, str) for name in linked) and item["path"] in linked):
+        return "a list of linked names is not well formed"
+    return None
+
+
 def entries(text):
-    """The entries of a manifest by path. Raises ValueError unless the text is a whole manifest."""
+    """The entries of a manifest by path. Raises ValueError unless the text is a whole manifest
+    exactly as `take` writes one: every line in its written form, every field of the right type,
+    no field twice, paths in order, the folder's own entry present and the closing count right."""
     lines = text.splitlines()
     try:
-        parsed = [json.loads(line) for line in lines]
-    except ValueError:
-        raise ValueError("not a manifest: a line is not JSON") from None
+        parsed = [json.loads(line, object_pairs_hook=no_repeated_fields) for line in lines]
+    except ValueError as problem:
+        raise ValueError(f"not a manifest: a line is not JSON or {problem}") from None
     if not parsed or not all(isinstance(item, dict) for item in parsed):
         raise ValueError("not a manifest: it is empty or a line is not an object")
     last = parsed.pop()
-    if last.get("manifest") != VERSION or "path" in last:
+    if set(last) != {"manifest", "entries"} or not is_count(last["entries"]) or type(last["manifest"]) is not int \
+            or last["manifest"] != VERSION:
         raise ValueError("not a whole manifest: the last line does not count the entries")
-    if last.get("entries") != len(parsed):
-        raise ValueError(f"not a whole manifest: it counts {last.get('entries')} entries and lists {len(parsed)}")
+    if last["entries"] != len(parsed):
+        raise ValueError(f"not a whole manifest: it counts {last['entries']} entries and lists {len(parsed)}")
     by_path = {}
-    for item in parsed:
-        if not isinstance(item.get("path"), str) or "type" not in item:
-            raise ValueError("not a manifest: an entry has no path or no type")
-        if item["path"] in by_path:
-            raise ValueError("not a manifest: a path is listed twice: " + json.dumps(item["path"]))
+    previous = None
+    for item, line in zip(parsed, lines):
+        found = entry_problem(item)
+        if found:
+            raise ValueError("not a manifest: " + found)
+        if json.dumps(item, sort_keys=True) != line:
+            raise ValueError("not a manifest: a line is not in the form it was written in")
+        if previous is not None and item["path"] <= previous:
+            raise ValueError("not a manifest: paths are repeated or out of order at " + json.dumps(item["path"]))
+        previous = item["path"]
         by_path[item["path"]] = item
+    if by_path.get(".", {}).get("type") != "directory":
+        raise ValueError("not a manifest: the folder's own entry is missing")
     return by_path
 
 
