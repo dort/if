@@ -252,9 +252,9 @@ def print_session(session, attempts, arguments):
     if repeated:
         least = sum(max(reported) for reported in costs.values())
         print(f"{repeated} attempt{' has' if repeated == 1 else 's have'} more than one response record. These records "
-              f"do not show whether the provider was called once or more for such an attempt. Counting one "
-              f"completed response or all of them for each attempt, the costs in these records add up to "
-              f"between ${least:.6f} and ${total:.6f}")
+              f"do not show whether the provider was called once or more for such an attempt. Counting for "
+              f"each attempt only its costliest completed response, or all of its completed responses, the "
+              f"costs in these records add up to between ${least:.6f} and ${total:.6f}")
     without = len(attempts) - len(costs)
     if without:
         print(f"{without} attempt{' has' if without == 1 else 's have'} no completed response. A call for such an "

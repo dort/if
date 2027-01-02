@@ -298,6 +298,8 @@ class RequestRecordsTests(Tool):
                      "record": records.response_record("aa", "s1", 1, "answered", 200, completion(CALL, 0.004))})
         text = self.run_tool(rows)
         self.assertIn("between $0.004000 and $0.005000", text)
+        self.assertIn("only its costliest completed response", text)
+        self.assertNotIn("Counting one completed response", text)
 
     def with_second_attempt(self, *responses):
         rows = self.rows_for(("aa",))
