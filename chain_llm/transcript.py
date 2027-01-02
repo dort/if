@@ -16,7 +16,8 @@ again, and the number of messages that left the request is stated. Where a
 new message is equal to another one in view, the output says that it cannot
 tell which of them is the new one. An answer of the model that appears in a
 later request without any response record showing it is printed and marked.
-One response record accounts for one such appearance; iter's own changes to
+Two request records for one attempt are both shown and said to be one
+attempt. One response record accounts for one such appearance; iter's own changes to
 a saved answer (its nondelivery note, fewer tool calls, no reasoning) are
 recognised, any other difference is not.
 
@@ -39,6 +40,7 @@ import base64
 import json
 
 SHORTENED_CHARACTERS = 1500
+REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_details")
 # What iter appends to the model's text before saving an answer in its history (iter/iter.py).
 NOT_DELIVERED_NOTE = "\n[NOT DELIVERED TO ANY CHANNEL. IF THIS WAS INTENDED AS COMMUNICATION, USE send.]"
 
@@ -88,6 +90,9 @@ def what_is_new(previous, current):
     that is true when an equal message is also in view in either list, because the alignment then
     cannot tell which of the equal ones is the new one."""
     def key(message):
+        # Iter's cleanup removes the reasoning from older answers; the answer stays the same occurrence.
+        if message.get("role") == "assistant":
+            message = {name: value for name, value in message.items() if name not in REASONING_FIELDS}
         return json.dumps(message, sort_keys=True)
     before, now = [key(message) for message in previous], [key(message) for message in current]
     # longest[i][j] is the length of a longest common subsequence of before[i:] and now[j:].
@@ -111,14 +116,34 @@ def what_is_new(previous, current):
 
 
 def saved_form_of(saved, answer):
-    """Whether `saved`, an assistant message in a request, is the form in which iter saves `answer`.
+    """"exact", "shortened" or None: whether `saved`, an assistant message in a request, is the form
+    in which iter saves `answer`.
 
     Iter appends NOT_DELIVERED_NOTE to the model's text when there is text, keeps only the first
-    tool calls, and may leave out the reasoning. Any other difference means another message."""
+    tool calls ("shortened" when it kept fewer), and may leave out the reasoning. Any other
+    difference means another message."""
     text, kept = answer.get("content") or "", saved.get("content") or ""
     calls, kept_calls = answer.get("tool_calls") or [], saved.get("tool_calls") or []
-    return (kept in ((text, text + NOT_DELIVERED_NOTE) if text else (text,))
-            and len(kept_calls) >= min(len(calls), 1) and kept_calls == calls[:len(kept_calls)])
+    if kept not in ((text, text + NOT_DELIVERED_NOTE) if text else (text,)):
+        return None
+    if kept_calls == calls:
+        return "exact"
+    return "shortened" if kept_calls and kept_calls == calls[:len(kept_calls)] else None
+
+
+def claim(saved, unclaimed):
+    """Take from `unclaimed` the response answer that `saved` is the saved form of.
+
+    Returns None if there is none, else whether the choice was certain. An exact form is taken
+    before a shortened one; a shortened form that fits several answers takes the first of them
+    and is not certain."""
+    forms = [(saved_form_of(saved, answer), answer) for answer in unclaimed]
+    exact = [answer for form, answer in forms if form == "exact"]
+    shortened = [answer for form, answer in forms if form == "shortened"]
+    if not exact and not shortened:
+        return None
+    unclaimed.remove((exact or shortened)[0])
+    return bool(exact) or len(shortened) == 1
 
 
 def print_answer(message, arguments):
@@ -138,66 +163,82 @@ def print_answer(message, arguments):
             print(entry(f"  model calls {function.get('name')}", shown(json.dumps(parameters, ensure_ascii=False), arguments.full)))
 
 
+def messages_of(request):
+    body = json.loads(base64.b64decode(request["body"]))
+    return body.get("messages", [])
+
+
 def print_session(session, attempts, arguments):
+    """`attempts` maps an attempt number to its request records in the order they were read:
+    [(request deploy ID, record, [(response deploy ID, record)])]. Usually there is one."""
     print(f"\n{'=' * 78}\nSession {session}\n{'=' * 78}")
     # unclaimed: the answers of response records not yet found again in a later request. Each
     # accounts for one assistant message in the history and no more.
-    previous, system, cost, unclaimed = [], None, 0.0, []
+    previous, system, cost, unclaimed, request_count = [], None, 0.0, [], 0
     for attempt in sorted(attempts):
-        request_id, request, answers = attempts[attempt]
-        print(f"\n--- attempt {attempt} · request {request_id[:16]}")
-        try:
-            body = json.loads(base64.b64decode(request["body"]))
-            messages = body.get("messages", [])
-        except ValueError:
-            print("  [the request body is not JSON]")
-            messages = []
-        if messages and messages[0].get("role") == "system":
-            if arguments.system and text_of(messages[0].get("content")) != system:
-                system = text_of(messages[0].get("content"))
-                print(entry("  system prompt", shown(system, arguments.full)))
-            messages = messages[1:]
-        new, gone = what_is_new(previous, messages)
-        if gone:
-            print(f"  [{gone} earlier message{' is' if gone == 1 else 's are'} no longer in this request]")
-        for message, doubtful in new:
-            label = {"user": "  to the model", "tool": "  tool result"}.get(message.get("role"))
-            if message.get("role") == "assistant":
-                claimed = next((answer for answer in unclaimed if saved_form_of(message, answer)), None)
-                if claimed is not None:
-                    unclaimed.remove(claimed)
-                    continue
-            elif label is None:
-                continue
-            if doubtful:
-                print("  [the next message is equal to another message in view; which of them is new cannot be told]")
-            if label:
-                print(entry(label, shown(text_of(message.get("content")), arguments.full)))
-            else:
-                print("  [an answer of the model that is in this request but was not seen in any response record:]")
-                print_answer(message, arguments)
-        previous = messages
-        if not answers:
-            print("  [no response record]")
-        for response_id, response in answers:
-            raw = base64.b64decode(response.get("body", ""))
-            if response.get("outcome") != "answered" or response.get("status") != 200:
-                print(f"  [response {response_id[:16]}: outcome {response.get('outcome')}, HTTP {response.get('status')}] "
-                      + shown(raw.decode("utf-8", "replace"), arguments.full))
-                continue
+        requests = attempts[attempt]
+        request_count += len(requests)
+        if len(requests) > 1:
+            same = len({record.get("body") for _, record, _ in requests}) == 1
+            print(f"\n  [{len(requests)} request records for attempt {attempt}, with "
+                  f"{'the same bytes' if same else 'different bytes'}: each is shown; they are one attempt, "
+                  "and how many calls the provider received is not shown by these records]")
+        for request_id, request, answers in requests:
+            print(f"\n--- attempt {attempt} · request {request_id[:16]}")
             try:
-                completion = json.loads(raw)
-                message = completion["choices"][0]["message"]
-            except (ValueError, LookupError, TypeError):
-                print(f"  [response {response_id[:16]} is not a chat completion] " + shown(raw.decode("utf-8", "replace"), arguments.full))
-                continue
-            usage = completion.get("usage") or {}
-            cost += usage.get("cost") or 0
-            print(f"  (response {response_id[:16]} · {completion.get('model')} via {completion.get('provider')} · "
-                  f"{usage.get('prompt_tokens')} tokens in, {usage.get('completion_tokens')} out)")
-            unclaimed.append(message)
-            print_answer(message, arguments)
-    print(f"\n{len(attempts)} attempts in this session; cost reported by the provider: ${cost:.6f}")
+                messages = messages_of(request)
+            except ValueError:
+                print("  [the request body is not JSON]")
+                messages = []
+            if messages and messages[0].get("role") == "system":
+                if arguments.system and text_of(messages[0].get("content")) != system:
+                    system = text_of(messages[0].get("content"))
+                    print(entry("  system prompt", shown(system, arguments.full)))
+                messages = messages[1:]
+            new, gone = what_is_new(previous, messages)
+            if gone:
+                print(f"  [{gone} earlier message{' is' if gone == 1 else 's are'} no longer in this request]")
+            for message, doubtful in new:
+                label = {"user": "  to the model", "tool": "  tool result"}.get(message.get("role"))
+                if message.get("role") == "assistant":
+                    certain = claim(message, unclaimed)
+                    if certain is False:
+                        print("  [a saved answer in this request fits more than one response record; "
+                              "it is counted as the earliest of them]")
+                    if certain is not None:
+                        continue
+                elif label is None:
+                    continue
+                if doubtful:
+                    print("  [the next message is equal to another message in view; which of them is new cannot be told]")
+                if label:
+                    print(entry(label, shown(text_of(message.get("content")), arguments.full)))
+                else:
+                    print("  [an answer of the model that is in this request but was not seen in any response record:]")
+                    print_answer(message, arguments)
+            previous = messages
+            if not answers:
+                print("  [no response record]")
+            for response_id, response in answers:
+                raw = base64.b64decode(response.get("body", ""))
+                if response.get("outcome") != "answered" or response.get("status") != 200:
+                    print(f"  [response {response_id[:16]}: outcome {response.get('outcome')}, HTTP {response.get('status')}] "
+                          + shown(raw.decode("utf-8", "replace"), arguments.full))
+                    continue
+                try:
+                    completion = json.loads(raw)
+                    message = completion["choices"][0]["message"]
+                except (ValueError, LookupError, TypeError):
+                    print(f"  [response {response_id[:16]} is not a chat completion] " + shown(raw.decode("utf-8", "replace"), arguments.full))
+                    continue
+                usage = completion.get("usage") or {}
+                cost += usage.get("cost") or 0
+                print(f"  (response {response_id[:16]} · {completion.get('model')} via {completion.get('provider')} · "
+                      f"{usage.get('prompt_tokens')} tokens in, {usage.get('completion_tokens')} out)")
+                unclaimed.append(message)
+                print_answer(message, arguments)
+    print(f"\n{len(attempts)} attempt{'' if len(attempts) == 1 else 's'} in this session, {request_count} request "
+          f"record{'' if request_count == 1 else 's'}; cost reported by the provider: ${cost:.6f}")
 
 
 def main():
@@ -220,14 +261,21 @@ def main():
     for deploy_id, signer, record in found:
         if signer == "bridge" and record.get("kind") == "response":
             answers.setdefault(record.get("request"), []).append((deploy_id, record))
-    sessions = {}  # session -> {attempt: (request deploy ID, record, responses)}, in the order sessions first appear
+    sessions = {}  # session -> {attempt: [(request deploy ID, record, responses)]}, in the order sessions first appear
+    known = set()
     for deploy_id, signer, record in found:
-        if signer == "iter" and record.get("kind") == "request" and arguments.session in (None, record.get("session")):
-            sessions.setdefault(record.get("session"), {})[record.get("attempt")] = (deploy_id, record, answers.get(deploy_id, []))
+        if signer == "iter" and record.get("kind") == "request":
+            known.add(deploy_id)
+            if arguments.session in (None, record.get("session")):
+                sessions.setdefault(record.get("session"), {}).setdefault(record.get("attempt"), []).append(
+                    (deploy_id, record, answers.get(deploy_id, [])))
     for session, attempts in sessions.items():
         print_session(session, attempts, arguments)
     if not sessions:
         print("no request records found")
+    orphans = sum(len(responses) for request_id, responses in answers.items() if request_id not in known)
+    if orphans:
+        print(f"\n{orphans} response record{' names' if orphans == 1 else 's name'} a request that is not among these records")
 
 
 if __name__ == "__main__":

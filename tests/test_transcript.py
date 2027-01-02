@@ -22,7 +22,7 @@ def completion(message, cost):
                        "usage": {"prompt_tokens": 10, "completion_tokens": 2, "cost": cost}}).encode()
 
 
-class TranscriptTests(unittest.TestCase):
+class Tool(unittest.TestCase):
     def run_tool(self, rows, *options):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -33,6 +33,8 @@ class TranscriptTests(unittest.TestCase):
             transcript.main()
         return out.getvalue()
 
+
+class TranscriptTests(Tool):
     def rows(self):
         def request(deploy_id, attempt, messages):
             body = json.dumps({"model": "qwen/test", "messages": messages}).encode()
@@ -59,7 +61,7 @@ class TranscriptTests(unittest.TestCase):
         self.assertIn("qwen/test via TestProvider · 10 tokens in, 2 out", text)
         self.assertIn("outcome answered, HTTP 429] rate limited", text)
         self.assertIn("[no response record]", text)
-        self.assertIn("4 attempts in this session; cost reported by the provider: $0.003000", text)
+        self.assertIn("4 attempts in this session, 4 request records; cost reported by the provider: $0.003000", text)
         self.assertNotIn("the system prompt", text)
         self.assertNotIn("the file is notes.txt", text)
 
@@ -82,7 +84,7 @@ def user(text):
     return {"role": "user", "content": text}
 
 
-class ChangedWindowTests(TranscriptTests):
+class ChangedWindowTests(Tool):
     """Iter trims and rewrites its history, so a request is not always the previous one plus a tail."""
     def session(self, *windows, answers=()):
         rows = []
@@ -205,10 +207,85 @@ class ChangedWindowTests(TranscriptTests):
             if "equal to another message in view" in line:
                 self.assertRegex(lines[number + 1], r"^  (to the model|tool result|\[an answer)", line)
 
+    def test_an_echoed_answer_that_later_loses_its_reasoning_is_the_same_occurrence(self):
+        """Iter's cleanup removes the reasoning fields from older answers in its history."""
+        for field in ("reasoning", "reasoning_content", "reasoning_details"):
+            answer = dict(CALL, content="reading", **{field: "thinking"})
+            echoed = dict(answer, content="reading" + transcript.NOT_DELIVERED_NOTE)
+            cleaned = {key: value for key, value in echoed.items() if key != field}
+            text = self.session([TASK], [TASK, echoed, RESULT], [TASK, cleaned, RESULT, NOTE], answers=[(1, answer)])
+            self.assertEqual(text.count("model calls shell"), 1, field)
+            self.assertNotIn("not seen in any response", text, field)
+            self.assertNotIn("no longer in this request", text, field)
+
+    def test_a_new_equal_answer_is_still_new_when_an_older_one_loses_its_reasoning(self):
+        answer = dict(CALL, reasoning="thinking")
+        cleaned = dict(CALL)
+        text = self.session([TASK], [TASK, answer, RESULT], [TASK, cleaned, RESULT, answer],
+                            answers=[(1, answer)])
+        self.assertEqual(text.count("model calls shell"), 2)
+        self.assertEqual(text.count("not seen in any response"), 1)
+
+    def test_an_exact_answer_is_matched_before_a_shorter_saved_form(self):
+        """Codex's case: responses [read, other] and [read], first seen in history in reverse order."""
+        other = {"id": "9", "type": "function", "function": {"name": "other", "arguments": "{}"}}
+        long = dict(CALL, tool_calls=CALL["tool_calls"] + [other])
+        text = self.session([TASK], [TASK], [TASK, CALL, long], answers=[(1, long), (2, CALL)])
+        self.assertEqual(text.count("model calls shell"), 2)
+        self.assertNotIn("not seen in any response", text)
+
+    def test_a_saved_form_that_fits_two_responses_says_so(self):
+        other = {"id": "9", "type": "function", "function": {"name": "other", "arguments": "{}"}}
+        third = {"id": "8", "type": "function", "function": {"name": "third", "arguments": "{}"}}
+        first, second = dict(CALL, tool_calls=CALL["tool_calls"] + [other]), dict(CALL, tool_calls=CALL["tool_calls"] + [third])
+        text = self.session([TASK], [TASK], [TASK, CALL], answers=[(1, first), (2, second)])
+        self.assertEqual(text.count("model calls shell"), 2)
+        self.assertIn("fits more than one response record", text)
+
+
     def test_the_first_request_prints_its_whole_window(self):
         text = self.session([user("a"), user("b")])
         self.assertIn("to the model: a", text)
         self.assertIn("to the model: b", text)
+
+
+class RequestRecordsTests(Tool):
+    """Two request records for one attempt are both kept, whatever their order."""
+    def rows_for(self, order):
+        body = json.dumps({"messages": [SYSTEM, TASK]}).encode()
+        requests = {name: {"deploy_id": name, "signer": "iter", "record": records.request_record("s1", 1, body)}
+                    for name in ("aa", "bb")}
+        response = {"deploy_id": "cc", "signer": "bridge",
+                    "record": records.response_record("aa", "s1", 1, "answered", 200, completion(CALL, 0))}
+        return [requests[name] for name in order] + [response]
+
+    def test_both_request_ids_are_printed_in_either_order(self):
+        for order in (("aa", "bb"), ("bb", "aa")):
+            text = self.run_tool(self.rows_for(order))
+            self.assertIn("request aa", text, order)
+            self.assertIn("request bb", text, order)
+            self.assertEqual(text.count("model calls shell"), 1, order)
+            self.assertEqual(text.count("[no response record]"), 1, order)
+            self.assertEqual(text.count("what is in the directory?"), 1, order)
+
+    def test_the_shared_attempt_is_flagged_and_counted_once(self):
+        text = self.run_tool(self.rows_for(("aa", "bb")))
+        self.assertIn("2 request records for attempt 1", text)
+        self.assertIn("the same bytes", text)
+        self.assertIn("1 attempt in this session, 2 request records", text)
+
+    def test_a_second_request_with_other_bytes_is_flagged_as_different(self):
+        rows = self.rows_for(("aa", "bb"))
+        rows[1]["record"] = records.request_record("s1", 1, json.dumps({"messages": [SYSTEM, NOTE]}).encode())
+        text = self.run_tool(rows)
+        self.assertIn("different bytes", text)
+        self.assertIn("to the model: [NO ADDITIONAL USER INPUT", text)
+
+    def test_a_response_that_names_no_known_request_is_reported(self):
+        rows = self.rows_for(("aa",))
+        rows[-1]["record"] = records.response_record("zz", "s1", 1, "answered", 200, completion(CALL, 0))
+        text = self.run_tool(rows)
+        self.assertIn("1 response record names a request that is not among these records", text)
 
 
 if __name__ == "__main__":
