@@ -14,12 +14,17 @@ from chain_llm import manifest
 
 def folder():
     root = Path(tempfile.mkdtemp())
+    root.chmod(0o755)
     (root / "memory").mkdir()
     (root / "memory" / "ledger.txt").write_text("entry 1\nentry 2\n")
     (root / "notes.md").write_bytes(b"\x00\xffbinary")
     (root / "empty").mkdir()
     (root / "empty.txt").write_text("")
     os.symlink("notes.md", root / "link")
+    for path in (root / "memory", root / "empty"):
+        path.chmod(0o755)
+    for path in (root / "memory" / "ledger.txt", root / "notes.md", root / "empty.txt"):
+        path.chmod(0o644)
     return root
 
 
@@ -176,8 +181,11 @@ class DamagedManifestTests(unittest.TestCase):
 
 
 def one_file():
+    """Permission bits are set here, so no test depends on the umask of whoever runs it."""
     root = Path(tempfile.mkdtemp())
+    root.chmod(0o755)
     (root / "ledger").write_text("x")
+    (root / "ledger").chmod(0o644)
     return root
 
 
