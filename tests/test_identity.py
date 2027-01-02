@@ -26,6 +26,13 @@ class IdentityTests(unittest.TestCase):
         self.assertFalse(bridge.well_formed({"session": "s1", "attempt": 1, "body": "not base64!"}))
         self.assertFalse(bridge.well_formed({"session": "s1", "attempt": 1}))
 
+    def test_the_bridge_s_rule_for_a_request_is_the_shared_one(self):
+        from chain_llm.identity import well_formed_request
+        self.assertIs(bridge.well_formed, well_formed_request)
+        for body in ("e30=", "", "e30=.", "e30", "e30=\n", 7, None):
+            record = {"session": "s1", "attempt": 1, "body": body}
+            self.assertEqual(well_formed_request(record), body in ("e30=", ""), repr(body))
+
     def test_the_bridge_accepts_a_request_exactly_when_it_has_an_identity(self):
         body = base64.b64encode(b"{}").decode()
         for session in SESSIONS:

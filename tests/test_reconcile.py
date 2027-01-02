@@ -84,7 +84,7 @@ class ReconcileTests(Tool):
         status, out, _ = self.run_tool([request("aa", 1)])
         self.assertEqual(status, 0)
         self.assertIn("1 attempt in the archive, 0 with a saved call", out)
-        self.assertIn("1 attempt was never claimed by the bridge", out)
+        self.assertIn("1 attempt has no saved call in this copy of the bridge's state", out)
 
     def test_a_saved_call_without_a_request_record_is_a_difference(self):
         self.save("s1.1.json", call())
@@ -136,6 +136,60 @@ class ReconcileTests(Tool):
         status, out, _ = self.run_tool([request("aa", 1), response("bb", "aa", 1)])
         self.assertEqual(status, 1)
         self.assertIn("names request zz", out)
+
+    def test_the_request_that_made_the_claim_must_have_the_claim_s_bytes(self):
+        """Codex's three archives: aa's archived bytes changed, the saved call kept."""
+        other = b"{ }"
+        self.save("s1.1.json", call())
+        for rows in ([request("aa", 1, other)],
+                     [request("aa", 1, other), request("bb", 1), response("dd", "bb", 1)],
+                     [request("aa", 1, other), response("cc", "aa", 1, "rejected", 0, b"")]):
+            status, out, _ = self.run_tool(rows)
+            self.assertEqual(status, 1)
+            self.assertIn("request aa", out)
+            self.assertIn("not the bytes the call was made with", out)
+
+    def test_another_request_of_the_attempt_may_have_other_bytes_and_be_rejected(self):
+        self.save("s1.1.json", call())
+        rows = [request("aa", 1), request("cc", 1, b"{ }"), response("bb", "aa", 1),
+                response("dd", "cc", 1, "rejected", 0, b"")]
+        self.assertEqual(self.run_tool(rows)[0], 0)
+
+    def test_a_response_not_in_the_form_the_bridge_writes_is_a_difference(self):
+        self.save("s1.1.json", call())
+        whole = response("dd", "cc", 1, "rejected", 0, b"")["record"]
+        changes = ({"status": False}, {"status": None}, {"body": None}, {"body": 7}, {"outcome": None},
+                   {"outcome": "refused"}, {"status": 0.0})
+        records_to_try = [dict(whole, **change) for change in changes]
+        records_to_try += [{key: value for key, value in whole.items() if key not in ("status", "body")},
+                           {key: value for key, value in whole.items() if key != "status"}]
+        for record in records_to_try:
+            rows = [request("aa", 1), request("cc", 1, b"{ }"), response("bb", "aa", 1),
+                    {"deploy_id": "dd", "signer": "bridge", "record": record}]
+            status, out, _ = self.run_tool(rows)
+            self.assertEqual(status, 1, record)
+            self.assertIn("response dd is not in the form the bridge writes", out, record)
+
+    def test_a_response_whose_request_field_is_not_text_is_a_difference_not_an_error(self):
+        self.save("s1.1.json", call())
+        for named in (["aa"], 7, None, {}):
+            bad = response("bb", "aa", 1)
+            bad["record"]["request"] = named
+            status, out, _ = self.run_tool([request("aa", 1), bad])
+            self.assertEqual(status, 1, named)
+            self.assertIn("response bb is not in the form the bridge writes", out, named)
+
+    def test_an_attempt_without_a_saved_call_is_said_to_be_absent_from_this_copy_only(self):
+        _, out, _ = self.run_tool([request("aa", 1)])
+        self.assertIn("1 attempt has no saved call in this copy of the bridge's state", out)
+        self.assertIn("An older copy would show the same", out)
+        self.assertNotIn("reached the provider", out)
+        self.assertNotIn("never claimed", out)
+
+    def test_an_unfinished_claim_is_said_to_show_nothing_about_arrival(self):
+        self.save("s1.1.json", call(state="sent"))
+        _, out, _ = self.run_tool([request("aa", 1)])
+        self.assertIn("does not show whether the call reached the provider", out)
 
     def test_two_calls_with_one_sequence_number_are_a_difference(self):
         self.save("s1.1.json", call())
@@ -202,6 +256,14 @@ class NoComparisonTests(Tool):
                 path.unlink()
             self.save(name, call())
             self.assert_none()
+
+    def test_a_request_whose_body_the_bridge_would_not_accept(self):
+        """Codex's case: a dot after the base64 agreed with the saved answer; a number raised TypeError."""
+        for body in (base64.b64encode(BODY).decode() + ".", 7, None, ["x"], base64.b64encode(BODY).decode()[:-1]):
+            self.save("s1.1.json", call())
+            bad = request("aa", 1)
+            bad["record"]["body"] = body
+            self.assert_none(rows=[bad, response("bb", "aa", 1)])
 
     def test_an_archive_with_ambiguous_or_malformed_requests(self):
         rows = [json.loads(line) for line in archive([request("aa", 1)]).splitlines()]

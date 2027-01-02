@@ -4,7 +4,10 @@ The records on the chain cannot show how many calls reached the provider: two
 response records for one attempt can be one call published twice, and a call
 whose reply was lost leaves no amount. The bridge's state holds the independent
 evidence: one file in `calls/` for each (session, attempt) it ever claimed,
-created before the provider is called and never created twice. This tool reads
+created before the provider is called and never created twice. It is evidence
+of claims. A claim that was not finished does not show whether the call reached
+the provider, and a copy of the state shows nothing about calls made after the
+copy was taken: an attempt without a file is absent from this copy. This tool reads
 a whole archive (chain_llm.export_records) and a copy of the bridge's state
 folder and says, for each attempt, whether they tell one story.
 
@@ -42,7 +45,7 @@ import sys
 from pathlib import Path
 
 from chain_llm import export_records
-from chain_llm.identity import attempt_identity
+from chain_llm.identity import attempt_identity, well_formed_request
 
 CALL_FILE = re.compile(r"([A-Za-z0-9-]{1,64})\.(0|[1-9][0-9]*)\.json\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -92,10 +95,20 @@ def well_formed_call(call):
     return True
 
 
+def digest_of(request):
+    return hashlib.sha256(base64.b64decode(request["body"], validate=True)).hexdigest()
+
+
+def well_formed_response(record):
+    """True if a response record has the fields the bridge writes, each of the type it writes."""
+    return (isinstance(record.get("request"), str) and record["request"] != ""
+            and record.get("outcome") in ("answered", "unknown", "rejected")
+            and type(record.get("status")) is int and isinstance(record.get("body"), str))
+
+
 def expected_response(call, request):
     """(outcome, status, body in base64) of the response the bridge publishes for this request record."""
-    body = base64.b64decode(request.get("body", ""))
-    if hashlib.sha256(body).hexdigest() != call["request_sha256"]:
+    if digest_of(request) != call["request_sha256"]:
         return "rejected", 0, ""
     if call["state"] == "answered":
         return "answered", call["status"], call["response"]
@@ -109,9 +122,9 @@ def compare(rows, calls):
         record = row["record"]
         if row["signer"] == "iter" and record.get("kind") == "request":
             identity = attempt_identity(record)
-            if row.get("ambiguous") or identity is None:
-                raise NoComparison(f"request record {row['deploy_id'][:16]} belongs to no attempt "
-                                   f"({'ambiguous' if row.get('ambiguous') else 'no well-formed session and attempt'})")
+            if row.get("ambiguous") or not well_formed_request(record):
+                raise NoComparison(f"request record {row['deploy_id'][:16]} belongs to no attempt the bridge answers "
+                                   f"({'ambiguous' if row.get('ambiguous') else 'not a well-formed request'})")
             attempts.setdefault(identity, []).append(row)
             by_id[row["deploy_id"]] = (identity, record)
     responses = {}  # request deploy ID -> [response rows]
@@ -119,7 +132,10 @@ def compare(rows, calls):
     for row in rows:
         record = row["record"]
         if row["signer"] == "bridge" and record.get("kind") == "response":
-            named = by_id.get(record.get("request"))
+            if not well_formed_response(record):
+                differences.append(f"response {row['deploy_id'][:16]} is not in the form the bridge writes")
+                continue
+            named = by_id.get(record["request"])
             if named is None:
                 differences.append(f"response {row['deploy_id'][:16]} names a request that is not in the archive")
             elif attempt_identity(record) != named[0]:
@@ -138,12 +154,17 @@ def compare(rows, calls):
         if call is None:
             differences += [f"{where}: response {row['deploy_id'][:16]} and no saved call" for _, row in answers]
             continue
-        if call["request_deploy_id"] not in {request["deploy_id"] for request in requests}:
+        claimant = [request for request in requests if request["deploy_id"] == call["request_deploy_id"]]
+        if not claimant:
             differences.append(f"{where}: the saved call names request {call['request_deploy_id'][:16]}, "
                                f"which is not a request record of this attempt")
+        elif digest_of(claimant[0]["record"]) != call["request_sha256"]:
+            # The bridge saves the digest of the request that made the claim before it calls the provider.
+            differences.append(f"{where}: request {call['request_deploy_id'][:16]} made the saved call, and its "
+                               f"bytes in the archive are not the bytes the call was made with")
         for request, row in answers:
             record = row["record"]
-            published = (record.get("outcome"), record.get("status", 0), record.get("body", ""))
+            published = (record["outcome"], record["status"], record["body"])
             if published != expected_response(call, request["record"]):
                 differences.append(f"{where}: response {row['deploy_id'][:16]} is not what the saved call gives "
                                    f"for request {request['deploy_id'][:16]}")
@@ -202,8 +223,11 @@ def main(arguments=None):
     print(f"{plural(counts['attempts'], 'attempt', 'attempts')} in the archive, {counts['with_call']} with a saved "
           f"call, in {plural(counts['requests'], 'request record', 'request records')}")
     if counts["unclaimed"]:
-        print(f"{plural(counts['unclaimed'], 'attempt was', 'attempts were')} never claimed by the bridge: "
-              f"no call for {'it' if counts['unclaimed'] == 1 else 'them'} reached the provider through this bridge")
+        print(f"{plural(counts['unclaimed'], 'attempt has', 'attempts have')} no saved call in this copy of the "
+              f"bridge's state. An older copy would show the same for a call made after it was taken")
+    if counts["sent"]:
+        print(f"{plural(counts['sent'], 'saved call was', 'saved calls were')} claimed and not finished: the file "
+              f"does not show whether the call reached the provider")
     if counts["unpublished"]:
         print(f"{plural(counts['unpublished'], 'saved call has', 'saved calls have')} no response record in the archive")
     costs = reported_costs(calls)

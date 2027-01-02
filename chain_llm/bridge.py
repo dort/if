@@ -59,7 +59,7 @@ from f1r3fly.client import DeployAdmissionRefused, F1r3flyClientException
 from f1r3fly.crypto import PrivateKey
 
 from chain_llm import records
-from chain_llm.identity import attempt_identity
+from chain_llm.identity import well_formed_request as well_formed
 
 PROVIDER_TIMEOUT_SECONDS = 600
 FINALIZATION_TIMEOUT_SECONDS = 300
@@ -93,17 +93,6 @@ def wait_for_provider_key(path):
         time.sleep(1)
     print("provider key read", flush=True)
     return path.read_text().strip()
-
-
-def well_formed(request):
-    """True if a request record has the fields and value shapes the bridge relies on."""
-    if attempt_identity(request) is None:
-        return False
-    try:
-        base64.b64decode(request.get("body"), validate=True)
-    except (TypeError, ValueError):
-        return False
-    return True
 
 
 def holds_tool_call(response):
