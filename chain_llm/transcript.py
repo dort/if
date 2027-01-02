@@ -10,6 +10,13 @@ that were not in the previous request of the session (user input, tool
 results, iter's own notes to the model), then the model's answer (its text
 and the tools it calls). The model's earlier answers are not repeated.
 
+Iter trims old messages and rewrites some, so a request is aligned with the
+previous one message by message: a message kept across a trim is not printed
+again, and the number of messages that left the request is stated. Where a
+new message is equal to another one in view, the output says that it cannot
+tell which of them is the new one. An answer of the model that appears in a
+later request without any response record showing it is printed and marked.
+
 Usage:
     python -m chain_llm.transcript --iter-public-key HEX --bridge-public-key HEX \
         [--observer-grpc-address 127.0.0.1:40451] [--start-height N] [options]
@@ -23,6 +30,7 @@ Options:
 """
 import argparse
 import base64
+import difflib
 import json
 
 SHORTENED_CHARACTERS = 1500
@@ -63,9 +71,51 @@ def entry(label, text):
     return "\n".join([f"{label}: {lines[0]}"] + ["    " + line for line in lines[1:]])
 
 
+def what_is_new(previous, current):
+    """(new, gone): the messages of `current` that are not carried over from `previous`, and how many
+    messages of `previous` are no longer there.
+
+    Iter trims old messages and rewrites some in place, so `current` is not always `previous` plus a
+    tail. The two lists are aligned on their longest common subsequence: a message kept across a
+    trim is carried over wherever it now stands. Each new message comes with a flag that is true
+    when an equal message is also in view in either list, because the alignment then cannot tell
+    which of the equal ones is the new one."""
+    def key(message):
+        return json.dumps(message, sort_keys=True)
+    before, now = [key(message) for message in previous], [key(message) for message in current]
+    carried = set()
+    for block in difflib.SequenceMatcher(None, before, now, autojunk=False).get_matching_blocks():
+        carried.update(range(block.b, block.b + block.size))
+    new = [(message, before.count(now[index]) + now.count(now[index]) > 1)
+           for index, message in enumerate(current) if index not in carried]
+    return new, len(previous) - len(carried)
+
+
+def spoken(message):
+    """What of an assistant message identifies it as one answer: its text and the tools it calls."""
+    return json.dumps([message.get("content") or "", message.get("tool_calls") or []], sort_keys=True)
+
+
+def print_answer(message, arguments):
+    if arguments.reasoning and message.get("reasoning"):
+        print(entry("  model's reasoning", shown(message["reasoning"], arguments.full)))
+    if message.get("content"):
+        print(entry("  model (text, not delivered to anyone)", shown(message["content"], arguments.full)))
+    for call in message.get("tool_calls") or []:
+        function = call.get("function", {})
+        try:
+            parameters = json.loads(function.get("arguments") or "{}")
+        except ValueError:
+            parameters = function.get("arguments")
+        if function.get("name") == "send" and isinstance(parameters, dict):
+            print(entry(f"  iter says on {parameters.get('channel')}", shown(str(parameters.get("content")), arguments.full)))
+        else:
+            print(entry(f"  model calls {function.get('name')}", shown(json.dumps(parameters, ensure_ascii=False), arguments.full)))
+
+
 def print_session(session, attempts, arguments):
     print(f"\n{'=' * 78}\nSession {session}\n{'=' * 78}")
-    previous, system, cost = [], None, 0.0
+    previous, system, cost, answered = [], None, 0.0, set()
     for attempt in sorted(attempts):
         request_id, request, answers = attempts[attempt]
         print(f"\n--- attempt {attempt} · request {request_id[:16]}")
@@ -80,14 +130,19 @@ def print_session(session, attempts, arguments):
                 system = text_of(messages[0].get("content"))
                 print(entry("  system prompt", shown(system, arguments.full)))
             messages = messages[1:]
-        common = 0
-        while common < min(len(messages), len(previous)) and messages[common] == previous[common]:
-            common += 1
-        for message in messages[common:]:
+        new, gone = what_is_new(previous, messages)
+        if gone:
+            print(f"  [{gone} earlier message{' is' if gone == 1 else 's are'} no longer in this request]")
+        for message, doubtful in new:
+            if doubtful:
+                print("  [the next message is equal to another message in view; which of them is new cannot be told]")
             if message.get("role") == "user":
                 print(entry("  to the model", shown(text_of(message.get("content")), arguments.full)))
             elif message.get("role") == "tool":
                 print(entry("  tool result", shown(text_of(message.get("content")), arguments.full)))
+            elif message.get("role") == "assistant" and spoken(message) not in answered:
+                print("  [an answer of the model that is in this request but was not seen in any response record:]")
+                print_answer(message, arguments)
         previous = messages
         if not answers:
             print("  [no response record]")
@@ -107,20 +162,8 @@ def print_session(session, attempts, arguments):
             cost += usage.get("cost") or 0
             print(f"  (response {response_id[:16]} · {completion.get('model')} via {completion.get('provider')} · "
                   f"{usage.get('prompt_tokens')} tokens in, {usage.get('completion_tokens')} out)")
-            if arguments.reasoning and message.get("reasoning"):
-                print(entry("  model's reasoning", shown(message["reasoning"], arguments.full)))
-            if message.get("content"):
-                print(entry("  model (text, not delivered to anyone)", shown(message["content"], arguments.full)))
-            for call in message.get("tool_calls") or []:
-                function = call.get("function", {})
-                try:
-                    parameters = json.loads(function.get("arguments") or "{}")
-                except ValueError:
-                    parameters = function.get("arguments")
-                if function.get("name") == "send" and isinstance(parameters, dict):
-                    print(entry(f"  iter says on {parameters.get('channel')}", shown(str(parameters.get("content")), arguments.full)))
-                else:
-                    print(entry(f"  model calls {function.get('name')}", shown(json.dumps(parameters, ensure_ascii=False), arguments.full)))
+            answered.add(spoken(message))
+            print_answer(message, arguments)
     print(f"\n{len(attempts)} attempts in this session; cost reported by the provider: ${cost:.6f}")
 
 
