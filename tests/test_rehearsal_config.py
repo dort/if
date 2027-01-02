@@ -100,7 +100,9 @@ class RehearsalConfigTests(unittest.TestCase):
 
 
 def inspected(names=SERVICES, networks=("if-rehearsal",), running=True, health="healthy"):
-    return [{"Name": "/rehearsal." + name, "State": {"Running": running, "Health": {"Status": health}},
+    return [{"Name": "/rehearsal." + name,
+             "State": {"Status": "running" if running else "exited", "Running": running, "Paused": False,
+                       "Restarting": False, "Health": {"Status": health}},
              "Config": {"Labels": {"com.docker.compose.service": name}},
              "NetworkSettings": {"Networks": {n: {} for n in networks}}} for name in names]
 
@@ -269,6 +271,21 @@ class ReadinessTests(unittest.TestCase):
         problem, slept = self.wait("listing fails", inspected())
         self.assertIn("listing", problem)
         self.assertEqual(slept, [])
+
+    def test_a_paused_container_with_a_healthy_sample_is_not_ready(self):
+        paused = inspected()
+        paused[2]["State"].update(Status="paused", Paused=True)
+        self.assertIn("validator2", self.wait(paused)[0])
+
+    def test_a_restarting_container_with_a_healthy_sample_is_not_ready(self):
+        restarting = inspected()
+        restarting[2]["State"].update(Status="restarting", Restarting=True)
+        self.assertIn("validator2", self.wait(restarting)[0])
+
+    def test_a_container_whose_state_lacks_the_flags_is_not_ready(self):
+        bare = inspected()
+        bare[1]["State"] = {"Running": True, "Health": {"Status": "healthy"}}
+        self.assertIn("validator1", self.wait(bare)[0])
 
     def test_a_container_restarting_during_the_start_is_waited_for(self):
         self.assertEqual(self.wait(inspected(running=False), inspected()), (None, [5]))

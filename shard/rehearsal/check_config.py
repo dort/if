@@ -104,9 +104,15 @@ def not_ready(containers):
     /queue/status. Docker repeats it, so this is a present observation. A line in a log is not
     read: it shows that a node was once ready."""
     seen, _ = by_service(containers)
-    return sorted(name for name in SERVICES
-                  if not seen[name].get("State", {}).get("Running")
-                  or seen[name].get("State", {}).get("Health", {}).get("Status") != "healthy")
+    return sorted(name for name in SERVICES if not is_ready(seen[name].get("State") or {}))
+
+
+def is_ready(state):
+    """Docker keeps the last health sample while a container is paused or restarting, so the
+    state is read first: running, and explicitly neither paused nor restarting."""
+    return (state.get("Status") == "running" and state.get("Running") is True
+            and state.get("Paused") is False and state.get("Restarting") is False
+            and (state.get("Health") or {}).get("Status") == "healthy")
 
 
 def running_problem(containers):
