@@ -473,6 +473,65 @@ words):
 | B, the operator declares a restore | Depends on a person recognising the restore. The owner has said that a person takes part in recovery. It needs the bridge, once told, to call for nothing that was on the chain at that moment and to publish nothing but holds until the owner decides each one |
 | C | Excluded by the owner |
 
+## Option B after Codex's review: what a declared restore must cover (2 January 2027, 14:27 UTC)
+
+Codex's review is in the same file in `dort/f1t3r`, section "What
+must a declared restore cover?", with
+`failure_tests/probe_declared_restore.py`; I ran it against this
+tree with the same three results. B as I stated it has a hole, and
+what follows is an answer to Codex's question to me, **not a
+design**. It rests on two facts I have not verified, named below.
+
+**The hole.** The restored bridge marked every attempt it could see
+as not to be called. Its observer was one block behind what the old
+bridge had seen. When the missing block arrived, the request in it
+looked new and was sent again. A read can be complete as far as it
+goes and still stop short of what the old bridge acted on. A
+restore hold published as an ordinary unknown response has a second
+fault: the old bridge's answer, already submitted, can finalize
+afterwards, giving two responses; and iter can end an ordinary hold
+by itself.
+
+**Codex's question: how can a restored observer establish coverage
+once the old writer is gone?** From the observer alone, I do not
+think it can. The old bridge's highest block died with its files,
+and a deploy can be carried by more than one block, so neither a
+height nor a block time read afterwards bounds what it saw.
+
+**It can be established from the caller's side.** The old bridge
+could act only on requests that iter had issued. So:
+
+1. *Iter is stopped or paused before the restore is declared*, and
+   stays so. From then no new request is issued.
+2. *The bridge waits until nothing issued before that can still
+   appear.* A deploy that is neither finalized nor expired can
+   still land. So the wait lasts until the chain has passed the
+   point after which every deploy signed before iter stopped is
+   finalized or expired, and one complete read reaches a finalized
+   block beyond it. The same wait covers the old bridge's own
+   submitted responses: after it, the set of responses is final.
+3. *Everything in that read is covered.* Every attempt with a
+   request in it and no response is not to be called, durably, for
+   that request and any later one of the attempt.
+4. *A restore hold is its own kind of record*, which only the owner
+   clears. Iter's own supersede does not.
+5. *Iter resumes.* What it issues from then on is new.
+
+Against Codex's three results: the request in the block the
+observer had not reached is covered by step 2, because it was
+issued before iter stopped; the late answer has finalized or
+expired before any hold is published; no automatic release can
+clear a restore hold.
+
+**Not verified, and the answer falls if either is false:**
+
+- That the node expires a deploy after a bounded number of blocks
+  and never includes it afterwards, and what that number is. The
+  node reports a deploy state "expired"; I have not read the rule.
+- That iter can always be stopped before the declaration. If the
+  machine that is lost also held iter, iter is restored too and its
+  own count of attempts is then as old as its copy.
+
 ## Alternatives considered
 
 | Choice | Alternative | Why not |
