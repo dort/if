@@ -1,4 +1,4 @@
-"""The transcript's rule for an attempt's identity and the bridge's rule for a request agree."""
+"""The rule for an attempt's identity, and the bridge's use of it for a request."""
 import base64
 import unittest
 
@@ -21,6 +21,10 @@ class IdentityTests(unittest.TestCase):
         self.assertIsNone(attempt_identity({"attempt": 1}))
         self.assertIsNone(attempt_identity({"session": "s1"}))
         self.assertIsNone(attempt_identity({}))
+
+    def test_the_bridge_refuses_a_body_that_is_not_base64_whatever_the_identity(self):
+        self.assertFalse(bridge.well_formed({"session": "s1", "attempt": 1, "body": "not base64!"}))
+        self.assertFalse(bridge.well_formed({"session": "s1", "attempt": 1}))
 
     def test_the_bridge_accepts_a_request_exactly_when_it_has_an_identity(self):
         body = base64.b64encode(b"{}").decode()

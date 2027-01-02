@@ -1,13 +1,10 @@
 """Which attempt a request or response record belongs to.
 
-The transcript uses this before it groups requests or attributes an answer.
-It needs nothing but the standard library, so a record can be judged where
-the node client is not installed.
-
-The bridge applies the same rule to a request in bridge.well_formed, in its
-own words: bridge.py imports nothing of this package but records, and the
-probes in dort/f1t3r load it on that assumption. tests/test_identity.py holds
-the two to the same answers.
+One rule for everything that groups or matches records by attempt: the bridge
+before it answers a request (bridge.well_formed, which also checks the body),
+and the transcript before it groups requests or attributes an answer. It needs
+nothing but the standard library, so a record can be judged where the node
+client is not installed.
 """
 import re
 

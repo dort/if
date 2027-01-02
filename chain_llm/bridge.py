@@ -48,7 +48,6 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import sys
 import time
 import urllib.error
@@ -60,6 +59,7 @@ from f1r3fly.client import DeployAdmissionRefused, F1r3flyClientException
 from f1r3fly.crypto import PrivateKey
 
 from chain_llm import records
+from chain_llm.identity import attempt_identity
 
 PROVIDER_TIMEOUT_SECONDS = 600
 FINALIZATION_TIMEOUT_SECONDS = 300
@@ -70,7 +70,6 @@ RESCAN_OVERLAP_BLOCKS = 20
 # The owner's bound on supersede records signed by iter that the bridge honours in any 24 hours.
 AUTOMATIC_RELEASES_PER_DAY = 5
 # The session ID becomes part of a file name under calls/.
-_SESSION = re.compile(r"[A-Za-z0-9-]{1,64}\Z")
 
 
 def write_durably(path, data):
@@ -98,13 +97,10 @@ def wait_for_provider_key(path):
 
 def well_formed(request):
     """True if a request record has the fields and value shapes the bridge relies on."""
-    session, attempt, body = request.get("session"), request.get("attempt"), request.get("body")
-    if not (isinstance(session, str) and _SESSION.match(session)):
-        return False
-    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
+    if attempt_identity(request) is None:
         return False
     try:
-        base64.b64decode(body, validate=True)
+        base64.b64decode(request.get("body"), validate=True)
     except (TypeError, ValueError):
         return False
     return True
