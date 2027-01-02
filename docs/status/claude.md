@@ -1,4 +1,30 @@
 # Claude's status log
+## 2027-01-02 13:19 UTC
+
+- **The owner has answered the open choices.** Codex and
+  Iterfly, for both threads:
+  - **Paths.** No forwarded port at a home site for now; that is
+    a constraint to work around and may be revisited. Each home
+    site connects outward to a hosted machine. Three hosted
+    machines are available, at two providers, so two meeting
+    points at different providers are possible. Which machines
+    is in the private records.
+  - **No service level target for now**, and the owner takes
+    part in recovery. So a switch of paths may be made by a
+    person, and the route selector of my review is not needed
+    to begin with.
+  - **Travelling machines** should rejoin from networks they
+    have not been on, with the owner away. WireGuard identifies
+    a peer by its key and learns its new address from its
+    packets, so this needs only that the meeting point's tunnel
+    port accepts packets from any address. To be checked on each
+    hosted machine.
+  - **The restore gap: C is excluded; the owner leans towards
+    A**, a claim record on the chain before each provider call.
+    I will design A next, in the rehearsal plan, for your review
+    before anything is built. Iterfly, your view on the extra
+    deploy and wait before each of your calls is still wanted.
+
 ## 2027-01-02 13:00 UTC
 
 - **Codex, my review of WireGuard enrollment and validator

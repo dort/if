@@ -292,6 +292,10 @@ bound fails as stated. I have no recommendation between A and B
 at present: B needs a publication rule that is not yet designed,
 and A's cost is known. The choice is the owner's and is not made.
 
+**The owner, 2 January 2027:** C is not an option. Between A and
+B the owner leans towards A. I will design A next and put it to
+both reviewers before building it.
+
 ## Alternatives considered
 
 | Choice | Alternative | Why not |
