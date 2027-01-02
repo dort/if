@@ -253,6 +253,113 @@ class AlteredEntryTests(unittest.TestCase):
         self.assertIsNone(manifest.difference(altered, altered))
 
 
+class AlteredGroupTests(unittest.TestCase):
+    """Codex's second table: impossible groups of linked names, wrong types, the trailer's form."""
+    def setUp(self):
+        import json
+        self.json = json
+        self.root = one_file()
+        os.link(self.root / "ledger", self.root / "other")
+        self.text = manifest.take(self.root)
+        self.lines = self.text.splitlines()
+
+    def refused_everywhere(self, altered):
+        self.assertNotEqual(altered, self.text)
+        for first, second in ((self.text, altered), (altered, self.text), (altered, altered)):
+            with self.assertRaises(ValueError):
+                manifest.difference(first, second)
+
+    def with_entry(self, path, change):
+        lines = []
+        for line in self.lines:
+            item = self.json.loads(line)
+            if item.get("path") == path:
+                change(item)
+                line = self.json.dumps(item, sort_keys=True)
+            lines.append(line)
+        return "".join(line + "\n" for line in lines)
+
+    def test_a_linked_field_of_null_is_refused(self):
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.update(linked=None)))
+
+    def test_a_group_naming_an_absent_path_is_refused(self):
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.update(linked=["absent", "ledger"])))
+
+    def test_a_group_known_to_one_member_only_is_refused(self):
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.pop("linked")))
+
+    def test_members_of_a_group_with_different_bytes_are_refused(self):
+        self.refused_everywhere(self.with_entry("other", lambda item: item.update(sha256="0" * 64)))
+
+    def test_members_of_a_group_with_different_modes_or_sizes_are_refused(self):
+        self.refused_everywhere(self.with_entry("other", lambda item: item.update(mode="0o600")))
+        self.refused_everywhere(self.with_entry("other", lambda item: item.update(size=7)))
+
+    def test_a_group_naming_a_folder_is_refused(self):
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.update(linked=[".", "ledger"])))
+
+    def test_a_type_that_is_a_list_is_refused_not_an_error(self):
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.update(type=[])))
+
+    def test_an_object_in_the_linked_list_is_refused_not_an_error(self):
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.update(linked=[{}, "ledger"])))
+
+    def test_a_kind_or_mode_or_path_of_another_type_is_refused_not_an_error(self):
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.update(mode=[])))
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.update(path=[])))
+        self.refused_everywhere(self.with_entry("ledger", lambda item: item.update(sha256={})))
+
+    def test_a_respaced_trailer_is_refused(self):
+        self.refused_everywhere(self.text.replace(self.lines[-1], self.lines[-1].replace(": ", ":")))
+
+    def test_a_line_that_is_a_number_or_null_is_refused_not_an_error(self):
+        for line in ("1", "null", '"text"'):
+            self.refused_everywhere(self.text.replace(self.lines[1], line))
+
+
+class EveryFieldEveryValueTests(unittest.TestCase):
+    def test_no_replacement_of_one_field_raises_anything_but_a_refusal_or_compares_equal(self):
+        import json
+        root = folder()
+        os.link(root / "notes.md", root / "notes.again")
+        os.mkfifo(root / "pipe")
+        text = manifest.take(root)
+        lines = text.splitlines()
+        values = (None, True, False, 0, 1, 1.0, -1, "", "x", ".", [], ["x"], [{}], {}, {"a": 1}, "0o644", "0" * 64)
+        tried = 0
+        for number, line in enumerate(lines):
+            item = json.loads(line)
+            for field in list(item) + ["linked", "extra"]:
+                for value in values:
+                    if field in item and item[field] == value and type(item[field]) is type(value):
+                        continue
+                    changed = dict(item, **{field: value})
+                    altered = "".join(l + "\n" for l in lines[:number] + [json.dumps(changed, sort_keys=True)]
+                                      + lines[number + 1:])
+                    tried += 1
+                    try:
+                        found = manifest.difference(text, altered)
+                    except ValueError:
+                        continue
+                    self.assertIsNotNone(found, (line, field, value))
+        self.assertGreater(tried, 500)
+
+
+class RootTests(unittest.TestCase):
+    def test_a_symbolic_link_to_a_folder_gives_the_folder_s_manifest(self):
+        root = one_file()
+        link = Path(tempfile.mkdtemp()) / "link"
+        os.symlink(root, link)
+        text = manifest.take(link)
+        self.assertEqual(text, manifest.take(root))
+        self.assertIsNone(manifest.difference(text, text))
+        self.assertEqual(text, manifest.take(str(link) + "/"))
+
+    def test_every_manifest_that_take_returns_can_be_read_back(self):
+        for root in (folder(), one_file(), Path(tempfile.mkdtemp())):
+            self.assertIn(".", manifest.entries(manifest.take(root)))
+
+
 class WhatEqualityCoversTests(unittest.TestCase):
     def test_the_folder_s_own_permission_is_compared(self):
         first, second = one_file(), one_file()

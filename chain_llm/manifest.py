@@ -72,7 +72,7 @@ def take(root):
     root = os.fspath(root)
     if not os.path.isdir(root):
         raise NotADirectoryError(f"{root} is not a folder")
-    found = [entry_for(root, ".", os.lstat(root))]
+    found = [entry_for(root, ".", os.stat(root))]  # a symbolic link given as the folder means the folder
     names_of = {}
 
     def walk(folder, prefix):
@@ -110,10 +110,9 @@ def is_count(value):
 
 
 def entry_problem(item):
-    """What is wrong with one entry's fields and values, or None."""
-    if not isinstance(item, dict) or item.get("type") not in FIELDS:
+    """What is wrong with one entry's fields and values, or None. Types are checked before use."""
+    if not isinstance(item, dict) or not isinstance(item.get("type"), str) or item["type"] not in FIELDS:
         return "an entry has no known type"
-    linked = item.get("linked")
     if set(item) - {"linked"} != FIELDS[item["type"]] or ("linked" in item and item["type"] != "file"):
         return "an entry does not have exactly the fields of its type"
     if not isinstance(item["path"], str) or not item["path"]:
@@ -125,11 +124,24 @@ def entry_problem(item):
         return "a file's size or digest is not well formed"
     if item["type"] == "symlink" and not isinstance(item["target"], str):
         return "a symbolic link's target is not text"
-    if item["type"] == "other" and item["kind"] not in set(KINDS.values()) | {"unknown"}:
+    if item["type"] == "other" and not (isinstance(item["kind"], str)
+                                        and item["kind"] in set(KINDS.values()) | {"unknown"}):
         return "a special file's kind is not known"
-    if linked is not None and not (isinstance(linked, list) and len(linked) > 1 and linked == sorted(set(linked))
-                                   and all(isinstance(name, str) for name in linked) and item["path"] in linked):
-        return "a list of linked names is not well formed"
+    if "linked" in item:
+        linked = item["linked"]
+        if not (isinstance(linked, list) and all(isinstance(name, str) for name in linked)
+                and len(linked) > 1 and linked == sorted(set(linked)) and item["path"] in linked):
+            return "a list of linked names is not well formed"
+    return None
+
+
+def group_problem(by_path):
+    """Names that are one file must all be listed, all say so, and agree in mode, size and bytes."""
+    for item in by_path.values():
+        for name in item.get("linked", ()):
+            other = by_path.get(name)
+            if other is None or any(other.get(key) != item[key] for key in ("type", "linked", "mode", "size", "sha256")):
+                return "names said to be one file do not agree: " + json.dumps([item["path"], name])
     return None
 
 
@@ -152,18 +164,21 @@ def entries(text):
         raise ValueError(f"not a whole manifest: it counts {last['entries']} entries and lists {len(parsed)}")
     by_path = {}
     previous = None
-    for item, line in zip(parsed, lines):
+    for item in parsed:
         found = entry_problem(item)
         if found:
             raise ValueError("not a manifest: " + found)
-        if json.dumps(item, sort_keys=True) != line:
-            raise ValueError("not a manifest: a line is not in the form it was written in")
         if previous is not None and item["path"] <= previous:
             raise ValueError("not a manifest: paths are repeated or out of order at " + json.dumps(item["path"]))
         previous = item["path"]
         by_path[item["path"]] = item
+    if any(json.dumps(item, sort_keys=True) != line for item, line in zip(parsed + [last], lines)):
+        raise ValueError("not a manifest: a line is not in the form it was written in")
     if by_path.get(".", {}).get("type") != "directory":
         raise ValueError("not a manifest: the folder's own entry is missing")
+    found = group_problem(by_path)
+    if found:
+        raise ValueError("not a manifest: " + found)
     return by_path
 
 
