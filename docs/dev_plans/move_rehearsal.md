@@ -296,6 +296,109 @@ and A's cost is known. The choice is the owner's and is not made.
 B the owner leans towards A. I will design A next and put it to
 both reviewers before building it.
 
+## Option A in detail: a claim on the chain before each call (2 January 2027)
+
+Not built. For review by Codex and iterfly. The owner excluded C
+and leans towards A; the cost at the end is new information for
+that choice.
+
+**The idea in one sentence.** The bridge calls the provider for an
+attempt only after a record of its own, saying that it is about to,
+has been finalized; so an attempt with no such record on the chain
+was never called, whatever has happened to the bridge's files.
+
+### Terms
+
+| Term | Meaning |
+|---|---|
+| Attempt | One (session, attempt) pair, as `chain_llm.identity` defines it. Several request records can name one attempt |
+| Claim record | A new kind of record signed by the bridge: the request's deploy ID, the session and attempt, the SHA-256 of the request's bytes, and a start mark |
+| Start mark | A random value the bridge process draws when it starts and keeps in memory only. It tells this run of the bridge from every earlier run and from any other process that holds the same key |
+| First claim | Of all finalized claim records for an attempt, the one lowest in the chain's order: block height, then block hash, then position in the block. Every node that has read the same finalized blocks names the same one |
+
+### Rules
+
+1. **Before a call.** For an attempt that has no claim record in
+   one complete read of the chain, the bridge publishes a claim
+   and waits until it is finalized. It then reads again.
+2. **The call.** The bridge calls the provider only if the first
+   claim for the attempt carries its own start mark and names this
+   request's bytes. Then it saves the answer and publishes the
+   response, as now.
+3. **A first claim that is not this run's.** The attempt was
+   reserved by an earlier run or by another process. The bridge
+   does not call. If its files hold a saved answer for the attempt
+   with the claim's digest, it publishes that answer. Otherwise it
+   publishes outcome unknown, and the attempt is held for the
+   owner as an unknown outcome is today.
+4. **Another request record for a claimed attempt.** Other bytes
+   than the claim's: rejected. The same bytes: answered from the
+   saved answer or from the response already on the chain, or
+   unknown by rule 3. Never a call.
+5. **Holds and the allowance** are rebuilt from the chain at every
+   start: unknown and rejected responses without a supersede that
+   the bridge honoured, and the bridge's own release records.
+
+### What this gives, case by case
+
+| State when the bridge stopped or its files were lost | What a bridge started from any copy does |
+|---|---|
+| No claim published | Claims and calls. Nothing was sent before |
+| Claim sent, not finalized, bridge stopped | The provider was not called, because rule 2 needs the finalized claim. A new run claims again; if the old claim finalizes later it is not the new run's and rule 3 applies: unknown. No call is repeated; one attempt may need the owner |
+| Claim finalized, call not yet made or under way | Rule 3: unknown, held. Whether the provider was reached is not known, as today |
+| Call answered, answer saved, response not published | With the files: publishes the saved answer. Without them: unknown, held |
+| Response published | Nothing to do |
+| Two processes with the same key alive at once | Both may publish a claim. One is first; only that process calls |
+| The owner closed a request whose answer was saved and not published | The chain shows the claim and the closure. Nothing waits on the unpublished answer, so nothing blocks. A later request for the attempt is answered by rule 4 |
+
+Several unpublished calls can still exist at once, as Codex
+showed. Under these rules none of them is repeated, because each
+has a finalized claim.
+
+### What it does not give
+
+- A finalized claim shows a reservation. It does not show that the
+  call reached the provider. That stays unknown after a stop in
+  mid-call, and is held for the owner.
+- An answer that was received and never published is lost with the
+  bridge's files. The attempt then reads as unknown.
+- It does nothing for records written before the rule begins. On
+  the present chain it would need a height from which claims are
+  required; on a new shard it holds from the first block.
+
+### Cost, measured on the rehearsal chain on 2 January 2027
+
+A transfer through a deploy queue, timed from sending to the tool
+reporting it finalized:
+
+| Validators' idle intervals | Time to finality for one deploy |
+|---|---|
+| All three at the node's default | 12.2 s (one run, 1 January) |
+| Default, 30 s and 300 s | 36.2 s, 38.5 s, 44.2 s (three runs) |
+
+Today a call costs two such waits: the request, then the response.
+With A it costs three. So A adds about 12 seconds to every call
+with all validators at the default, and about 40 seconds with the
+mixed intervals, which by themselves already raise each wait from
+about 12 to about 40 seconds. The mixed intervals cut the chain's
+idle growth to about a third; the price is paid in every wait for
+finality, and A adds one more wait.
+
+It also adds one small record and one deploy's fee for every call.
+
+### For the reviewers to attack
+
+1. The order that names the first claim, and whether two nodes can
+   disagree on it for finalized blocks.
+2. The start mark: whether a process can come to believe that an
+   earlier run's claim is its own.
+3. The second row of the table: a claim that finalizes after the
+   run that sent it has gone.
+4. Whether rule 5 can rebuild every hold, the rejected ones and
+   the refused supersedes included.
+5. What reads the chain between "finalized" and "reads again" in
+   rule 1, and what a supersede arriving in that interval does.
+
 ## Alternatives considered
 
 | Choice | Alternative | Why not |
