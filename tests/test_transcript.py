@@ -154,6 +154,43 @@ class ArchiveTests(Tool):
             self.assertIn("1 response record disagrees with the request it names about the session or the attempt",
                           text)
 
+    def test_an_attempt_of_another_type_in_the_response_is_not_the_same_attempt(self):
+        """Codex's case: true and 1.0 compare equal to 1."""
+        for attempt in (True, 1.0, "1", None):
+            rows = self.rows()
+            rows[1]["record"] = dict(rows[1]["record"], attempt=attempt)
+            text = self.run_tool(rows)
+            self.assertNotIn("model calls shell", text, repr(attempt))
+            self.assertIn("1 response record disagrees", text, repr(attempt))
+
+    def test_a_field_absent_from_both_records_is_not_agreement(self):
+        for field in ("session", "attempt"):
+            rows = self.rows()
+            for row in rows:
+                row["record"] = {key: value for key, value in row["record"].items() if key != field}
+            text = self.run_tool(rows)
+            self.assertNotIn("model calls shell", text, field)
+            self.assertNotIn("--- attempt", text, field)
+            self.assertIn("1 request record has no well-formed session and attempt", text, field)
+            self.assertIn("aa", text.split("no well-formed session and attempt")[1], field)
+
+    def test_a_request_with_a_malformed_identity_is_not_grouped_with_a_well_formed_one(self):
+        rows = self.rows()
+        body = json.dumps({"messages": [SYSTEM, NOTE]}).encode()
+        for attempt in (True, 1.0, "1", -1):
+            bad = {"deploy_id": "zz", "signer": "iter", "record": dict(records.request_record("s1", 1, body), attempt=attempt)}
+            text = self.run_tool(rows + [bad])
+            self.assertIn("1 attempt in this session, 1 request record;", text, repr(attempt))
+            self.assertNotIn("NO ADDITIONAL USER INPUT", text, repr(attempt))
+            self.assertIn("1 request record has no well-formed session and attempt", text, repr(attempt))
+
+    def test_a_session_that_is_not_text_or_is_empty_is_malformed(self):
+        for session in ("", 7, None, ["s1"]):
+            rows = self.rows()
+            rows[0]["record"] = dict(rows[0]["record"], session=session)
+            text = self.run_tool(rows)
+            self.assertIn("1 request record has no well-formed session and attempt", text, repr(session))
+
     def test_a_disagreeing_response_does_not_explain_an_echoed_answer(self):
         body = json.dumps({"messages": [SYSTEM, TASK, CALL, RESULT]}).encode()
         rows = self.rows() + [{"deploy_id": "ee", "signer": "iter", "record": records.request_record("s1", 2, body)}]

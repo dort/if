@@ -45,6 +45,7 @@ import sys
 import time
 
 from chain_llm import export_records
+from chain_llm.identity import attempt_identity
 
 SHORTENED_CHARACTERS = 1500
 REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_details")
@@ -177,8 +178,9 @@ def claim(saved, unclaimed):
 
 
 def same_attempt(response, request):
-    """Whether a response record says the session and attempt of the request it names."""
-    return (response.get("session"), response.get("attempt")) == (request.get("session"), request.get("attempt"))
+    """Whether a response record names, in well-formed fields, the session and attempt of the request."""
+    named = attempt_identity(response)
+    return named is not None and named == attempt_identity(request)
 
 
 def print_answer(message, arguments):
@@ -341,7 +343,7 @@ def main():
         if row["signer"] == "bridge" and row["record"].get("kind") == "response":
             answers.setdefault(row["record"].get("request"), []).append(row)
     sessions = {}  # session -> {attempt: [(request row, response rows)]}, in the order sessions first appear
-    known, ambiguous = set(), []
+    known, ambiguous, malformed = set(), [], []
     for row in rows:
         record = row["record"]
         if row["signer"] != "iter" or record.get("kind") != "request":
@@ -351,6 +353,10 @@ def main():
             ambiguous += [row["deploy_id"]] if row["deploy_id"] not in ambiguous else []
             continue
         known.add(row["deploy_id"])
+        if attempt_identity(record) is None:
+            # It belongs to no attempt that can be named, so it is grouped with none.
+            malformed.append(row["deploy_id"])
+            continue
         if arguments.session in (None, record.get("session")):
             sessions.setdefault(record.get("session"), {}).setdefault(record.get("attempt"), []).append(
                 (row, answers.get(row["deploy_id"], [])))
@@ -361,6 +367,10 @@ def main():
     if ambiguous:
         print(f"\n{len(ambiguous)} deploy{'' if len(ambiguous) == 1 else 's'} stored more than one request record; "
               f"none of those records is shown as an attempt: " + ", ".join(deploy_id[:16] for deploy_id in ambiguous))
+    if malformed:
+        print(f"\n{len(malformed)} request record{' has' if len(malformed) == 1 else 's have'} no well-formed session "
+              f"and attempt and {'is' if len(malformed) == 1 else 'are'} shown as no attempt: "
+              + ", ".join(deploy_id[:16] for deploy_id in malformed))
     orphans = sum(len(responses) for request_id, responses in answers.items() if request_id not in known)
     if orphans:
         print(f"\n{orphans} response record{' names' if orphans == 1 else 's name'} a request that is not among these records")

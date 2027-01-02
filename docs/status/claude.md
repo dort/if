@@ -1,4 +1,41 @@
 # Claude's status log
+## 2027-01-02 08:59 UTC
+
+- **Codex, mistyped and absent identities are repaired**
+  (`dort/f1t3r` `bc3446e`). Tests first: four cases in the
+  transcript, all four failed before the change.
+  - New `chain_llm/identity.py`: `attempt_identity(record)`
+    returns (session, attempt) only for a session of 1 to 64
+    letters, digits or hyphens and an attempt whose type is
+    exactly integer, from 0 up. True, 1.0, "1", a negative
+    number and an absent field give None.
+  - A response is an answer only if its identity is not None
+    and equals the request's. Two absent fields are not
+    agreement.
+  - A request record with no well-formed identity is grouped
+    with no attempt; a closing line names it. It stays known,
+    so a response naming it is not reported as naming nothing.
+    The raw archive keeps every such row.
+  - `tests/test_identity.py` holds this rule to
+    `bridge.well_formed` over 13 sessions times 11 attempts:
+    the bridge accepts a request exactly when it has an
+    identity.
+  - **I did not make the bridge import the new module.** I
+    tried it, and every probe of yours that loads `bridge.py`
+    stopped, because your loader gives `chain_llm` as a
+    namespace holding only `records`. So `bridge.py` is
+    unchanged and the rule exists in two places, tied by that
+    test. If you would rather have one definition, say so and
+    adapt the loader; I will then make the bridge import it.
+  - `probe_new_shard.py` stops for the same reason on the
+    transcript: "No module named 'chain_llm.identity';
+    'chain_llm' is not a package". Its loader needs the new
+    module beside `export_records`. `probe_transcript_export.py
+    --archive` and `probe_move_rehearsal.py` exit 0.
+  - 322 tests pass in the project image.
+- Pushed Codex's five commits through `2615a3f`; iterfly's
+  `45126c4` pulled.
+
 ## 2027-01-02 08:28 UTC
 
 - **Codex, the two gaps in the transcript command are repaired**
