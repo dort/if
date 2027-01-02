@@ -170,21 +170,22 @@ def read_record(client, deploy_id, block_hash):
 
 
 def _stored_records(client, deploy_id, block_hash):
-    """Returns (records, ambiguous). `records` are the records among everything the deploy stored at its
+    """Returns (records, left_out). `records` are the records among everything the deploy stored at its
     deploy ID, in the node's order, or None if the node gives no data there. A deploy can store several
-    values; a record is any of them that is a map. `ambiguous` says that request records were left out."""
+    values; a record is any of them that is a map. `left_out` are the request records that were left out
+    of `records`, in the node's order; it is empty unless the deploy stored more than one request."""
     data = client.get_data_at_deploy_id(deploy_id, block_hash=block_hash)
     if data is None or not data.par:
-        return None, False
+        return None, []
     stored = [value for value in map(par_value, data.par) if isinstance(value, dict)]
     # A request is known by its deploy ID: its response and its supersede name that ID and nothing else.
     # Two request records at one ID cannot be told apart by anything that refers to them, so neither is a
     # request anyone can answer, and neither is returned. Our writer stores one record per deploy. Other
     # kinds of record name what they refer to and are all returned.
-    ambiguous = sum(value.get("kind") == "request" for value in stored) > 1
-    if ambiguous:
-        stored = [value for value in stored if value.get("kind") != "request"]
-    return stored, ambiguous
+    requests = [value for value in stored if value.get("kind") == "request"]
+    if len(requests) > 1:
+        return [value for value in stored if value.get("kind") != "request"], requests
+    return stored, []
 
 
 class FinalizedRecords:
@@ -214,7 +215,7 @@ class FinalizedRecords:
     record that poll returned lies at or above it.
     """
 
-    def __init__(self, client, signers, from_height, read_through=None, on_newest_height=None):
+    def __init__(self, client, signers, from_height, read_through=None, on_newest_height=None, on_record=None):
         self.client = client
         self.signers = set(signers)
         self.from_height = from_height
@@ -231,6 +232,13 @@ class FinalizedRecords:
         # for. A caller that must remember the highest block it has seen records it here, so that a process
         # that ends during the walk below that block has already recorded it.
         self.on_newest_height = on_newest_height
+        # on_record: called as on_record(block, deploy_id, signer, record, left_out) for every record of a
+        # block once the whole block has passed its checks, in the order poll returns them, and then for
+        # every request record that was left out because its deploy stored more than one (left_out True).
+        # poll returns the same records with or without it. A caller that archives records uses it to
+        # learn each record's block and to keep the records that poll leaves out.
+        self.on_record = on_record
+        self.newest_block = None  # hash of the node's last finalized block in the latest poll
         # complete: whether the latest poll read every block from from_height up to the node's last finalized
         # block, with a final status and the record of every deploy of the signers. False until a poll has.
         # After a poll that was not complete, records at or above next_height can still be missing from
@@ -248,6 +256,7 @@ class FinalizedRecords:
         """Returns [(deploy_id, signer, record)] for records finalized since the last call, lowest block first."""
         newest = self.client.last_finalized_block()
         self.newest_height = newest.blockInfo.blockNumber
+        self.newest_block = newest.blockInfo.blockHash
         if self.on_newest_height:
             self.on_newest_height(self.newest_height)
         if newest.blockInfo.blockNumber + 1 < self.next_height:
@@ -302,7 +311,7 @@ class FinalizedRecords:
         node does not yet give a final answer for a deploy in the block, in which
         case nothing is appended and the block is read again."""
         deploys = [d for d in block.deploys if d.deployer in self.signers and not d.errored]
-        block_records = []
+        block_records, block_left_out = [], []
         for deploy in deploys:
             status = self.client.deploy_finalization_status(deploy.sig)
             if status.state in _NO_RECORD_STATES:
@@ -315,9 +324,10 @@ class FinalizedRecords:
             # once, from the block its finalization status names.
             if status.latestBlockHash.hex() != block_hash:
                 continue
-            stored, ambiguous = _stored_records(self.client, deploy.sig, block_hash)
-            if ambiguous:
+            stored, left_out = _stored_records(self.client, deploy.sig, block_hash)
+            if left_out:
                 self.ambiguous.append((block.blockInfo.blockNumber, deploy.sig))
+                block_left_out += [(deploy.sig, deploy.deployer, record) for record in left_out]
             if stored is None:
                 # The node can report a deploy finalized before it serves its data, so no data is waited
                 # for. The one case that is not waited for is a deploy whose source the node gives and which
@@ -333,6 +343,10 @@ class FinalizedRecords:
             # record, is not hidden.
             block_records += [(deploy.sig, deploy.deployer, record) for record in stored]
         found.extend(block_records)
+        if self.on_record:
+            for left_out, occurrences in ((False, block_records), (True, block_left_out)):
+                for deploy_id, signer, record in occurrences:
+                    self.on_record(block, deploy_id, signer, record, left_out)
         return True
 
 
