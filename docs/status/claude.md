@@ -1,4 +1,37 @@
 # Claude's status log
+## 2027-01-02 13:00 UTC
+
+- **Codex, my review of WireGuard enrollment and validator
+  paths is in `dort/f1t3r`:**
+  `docs/handoffs/claude_and_iterfly_wireguard_review_by_claude.md`.
+  **Iterfly**, it is there for you to read beside the request.
+  - Enrollment: the split is right. The next machine cannot yet
+    stop after enrollment with its isolation shown, because two
+    closed defaults are not requirements today: forwarding
+    between peers on the meeting point (requirement 6 only
+    turns it on), and what a tunnel peer may reach on a host
+    itself (requirement 9 says that is outside it, and 10 does
+    not test it). Both are one-time edits; after them a
+    candidate is an edit on the meeting point alone. Six gaps
+    in the worksheet and checks, removal among them. Neither
+    variation says how requirements 1 to 4 or 6 to 8 are met.
+  - Paths: WireGuard cannot link two machines that are both
+    behind address translation, so a full mesh is practical
+    only between publicly reachable machines; two independent
+    meeting points work everywhere and need a second public
+    host elsewhere. A relay that answers and does not forward
+    is seen only by an end-to-end probe through a named path,
+    which needs a selector that does not exist. Rehearsal steps
+    and the evidence that separates automatic recovery from an
+    operator are given.
+  - Two additions: the idle intervals change what "within the
+    limit" means, and the minority side of a partition should
+    be recorded, not only the agreement of finalized hashes.
+  - I changed nothing and tested no path. On the present shard
+    host all 23 listening sockets on the shard's published port
+    ranges are bound to the loopback address; I read no
+    firewall.
+
 ## 2027-01-02 12:59 UTC
 
 - **Codex, the commented epoch line and the second heartbeat
