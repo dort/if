@@ -99,8 +99,8 @@ class RehearsalConfigTests(unittest.TestCase):
         self.assertIsNone(self.problem(spec))
 
 
-def inspected(names=SERVICES, networks=("if-rehearsal",), running=True):
-    return [{"Name": "/rehearsal." + name, "State": {"Running": running},
+def inspected(names=SERVICES, networks=("if-rehearsal",), running=True, health="healthy"):
+    return [{"Name": "/rehearsal." + name, "State": {"Running": running, "Health": {"Status": health}},
              "Config": {"Labels": {"com.docker.compose.service": name}},
              "NetworkSettings": {"Networks": {n: {} for n in networks}}} for name in names]
 
@@ -163,10 +163,6 @@ class RehearsalRunningTests(unittest.TestCase):
     def test_a_ninth_service_on_the_same_network_is_refused(self):
         self.assertIn("prometheus", self.problem(inspected() + inspected(["prometheus"])))
 
-    def test_text_that_is_not_a_listing_is_refused_with_a_sentence(self):
-        for text in ("", "{}", "not json"):
-            self.assertIn("no listing", load().running_problem_in_text(text))
-
 
 class Result:
     def __init__(self, returncode, stdout):
@@ -205,8 +201,82 @@ class RehearsalDockerTests(unittest.TestCase):
     def test_a_failed_inspection_is_refused_even_with_good_output(self):
         self.assertIn("inspection", self.problem(docker(EIGHT + ("id8",), inspection_exit=1)))
 
+    def test_an_inspection_that_printed_no_listing_is_refused(self):
+        for output in ("", "{}", "not json"):
+            run = lambda command: Result(0, "id0\n" if command[1] == "ps" else output)
+            self.assertIn("no listing", self.problem(run))
+
     def test_fewer_rows_than_ids_are_refused(self):
         self.assertIn("8 of 9", self.problem(docker(EIGHT + ("id8",))))
+
+
+def rounds(*listings):
+    """Stands in for Docker over several rounds: each round is one listing and one inspection."""
+    import json
+    remaining = list(listings)
+    state = {}
+
+    def run(command):
+        if command[1] == "ps":
+            state["now"] = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+            if state["now"] == "listing fails":
+                return Result(1, "id0\n")
+            return Result(0, "".join("id%d\n" % n for n in range(len(state["now"]))))
+        return Result(0, json.dumps(state["now"]))
+    return run
+
+
+class ReadinessTests(unittest.TestCase):
+    """Ready means every container's own health check passes now; a log line is not read."""
+    def setUp(self):
+        self.module = load()
+
+    def wait(self, *listings, deadline=10):
+        slept = []
+        problem = self.module.wait_until_ready(rounds(*listings), deadline=deadline, pause=5,
+                                               sleep=slept.append)
+        return problem, slept
+
+    def test_eight_healthy_containers_are_ready_at_once(self):
+        self.assertEqual(self.wait(inspected()), (None, []))
+
+    def test_a_starting_container_is_waited_for(self):
+        starting = inspected()
+        starting[2]["State"]["Health"]["Status"] = "starting"
+        self.assertEqual(self.wait(starting, inspected()), (None, [5]))
+
+    def test_a_container_never_healthy_is_named_after_the_deadline(self):
+        unhealthy = inspected()
+        unhealthy[2]["State"]["Health"]["Status"] = "unhealthy"
+        problem, slept = self.wait(unhealthy)
+        self.assertIn("validator2", problem)
+        self.assertNotIn("validator1", problem)
+        self.assertEqual(slept, [5, 5])
+
+    def test_a_container_without_a_health_check_is_not_ready(self):
+        bare = inspected()
+        del bare[0]["State"]["Health"]
+        self.assertIn("boot", self.wait(bare)[0])
+
+    def test_a_second_network_is_refused_without_waiting(self):
+        wrong = inspected()
+        wrong[4]["NetworkSettings"]["Networks"]["f1t3r-test"] = {}
+        problem, slept = self.wait(wrong, inspected())
+        self.assertIn("readonly", problem)
+        self.assertEqual(slept, [])
+
+    def test_a_failed_listing_is_refused_without_waiting(self):
+        problem, slept = self.wait("listing fails", inspected())
+        self.assertIn("listing", problem)
+        self.assertEqual(slept, [])
+
+    def test_a_container_restarting_during_the_start_is_waited_for(self):
+        self.assertEqual(self.wait(inspected(running=False), inspected()), (None, [5]))
+
+    def test_a_container_that_stays_stopped_is_named_after_the_deadline(self):
+        stopped = inspected()
+        stopped[3]["State"]["Running"] = False
+        self.assertIn("validator3", self.wait(stopped)[0])
 
 
 if __name__ == "__main__":

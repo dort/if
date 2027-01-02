@@ -54,9 +54,7 @@ export REHEARSAL_KEYS="$PWD/keys"
 export BOOTSTRAP_HOST=rehearsal.bootstrap VALIDATOR1_HOST=rehearsal.validator1 \
        VALIDATOR2_HOST=rehearsal.validator2 VALIDATOR3_HOST=rehearsal.validator3 \
        READONLY_HOST=rehearsal.readonly
-NODES="boot validator1 validator2 validator3 readonly"
 OTHERS="validator1 validator2 validator3 readonly deploy-queue1 deploy-queue2 deploy-queue3"
-READY_DEADLINE_SECONDS=300
 
 if [ ! -d upstream/.git ]; then
     git init -q upstream
@@ -117,27 +115,9 @@ export BOOTSTRAP_NODE_ID
 # Named services only: this leaves out upstream's Chroma, Prometheus and Grafana.
 $compose up -d $OTHERS
 
-not_ready() {
-    for node in $NODES; do
-        $compose logs "$node" 2>&1 | grep -q "Making a transition to Running state" || echo "$node"
-    done
-    curl -fsS -o /dev/null http://127.0.0.1:42413/queue/status 2>/dev/null || echo deploy-queue1
-    curl -fsS -o /dev/null http://127.0.0.1:42423/queue/status 2>/dev/null || echo deploy-queue2
-    curl -fsS -o /dev/null http://127.0.0.1:42433/queue/status 2>/dev/null || echo deploy-queue3
-    curl -fsS -o /dev/null http://127.0.0.1:42453/api/status   2>/dev/null || echo readonly-http
-}
-
+# Ready means: exactly the expected containers, each on the chain's network
+# alone, each running and passing its own health check now. check_config.py
+# waits for that and names what is not ready at the deadline.
 echo "Waiting for every service to be ready (genesis takes 1 to 3 minutes)..."
-waited=0
-while missing=$(not_ready) && [ -n "$missing" ]; do
-    if [ "$waited" -ge "$READY_DEADLINE_SECONDS" ]; then
-        echo "Not ready after ${READY_DEADLINE_SECONDS}s:" $missing >&2
-        exit 1
-    fi
-    sleep 5
-    waited=$((waited + 5))
-done
-# After it has started: the project's containers are exactly the expected
-# services, each once, running, and attached to the chain's network alone.
-python3 ../../check_config.py --running
+python3 ../../check_config.py --ready
 echo "The rehearsal chain is ready, and every container of it is on the network if-rehearsal alone."
