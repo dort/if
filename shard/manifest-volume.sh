@@ -20,14 +20,19 @@ case "$1:$#" in
     take:2|check:3) ;;
     *) sed -n '2,17p' "$0" >&2; exit 2 ;;
 esac
-docker volume inspect "$2" >/dev/null 2>&1 || { echo "there is no volume named $2" >&2; exit 2; }
+operation=$1 volume=$2 saved=$3
+# A volume name, not a path or an option: Docker would mount a path as a folder of the host.
+case "$volume" in
+    ""|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) echo "not a volume name: $volume" >&2; exit 2 ;;
+esac
+docker volume inspect "$volume" >/dev/null 2>&1 || { echo "there is no volume named $volume" >&2; exit 2; }
 docker image inspect if-iter >/dev/null 2>&1 || { echo "the image if-iter is missing; shard/up.sh builds it" >&2; exit 2; }
 repository=$(cd "$(dirname "$0")/.." && pwd)
-run="docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add DAC_READ_SEARCH"
-run="$run -v $2:/volume:ro -v $repository/chain_llm:/code/chain_llm:ro -w /code --entrypoint python"
-if [ "$1" = take ]; then
-    exec $run if-iter -B -m chain_llm.manifest take /volume
+set -- docker run --rm --network none --read-only --user 0 --cap-drop ALL --cap-add DAC_READ_SEARCH \
+    -v "$volume:/volume:ro" -v "$repository/chain_llm:/code/chain_llm:ro" -w /code
+if [ "$operation" = take ]; then
+    exec "$@" --entrypoint python if-iter -B -m chain_llm.manifest take /volume
 fi
-saved=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
-[ -f "$saved" ] || { echo "there is no file $3" >&2; exit 2; }
-exec $run -v "$saved:/manifest:ro" if-iter -B -m chain_llm.manifest check /volume /manifest
+[ -f "$saved" ] || { echo "there is no file $saved" >&2; exit 2; }
+saved=$(cd "$(dirname "$saved")" && pwd)/$(basename "$saved")
+exec "$@" -v "$saved:/manifest:ro" --entrypoint python if-iter -B -m chain_llm.manifest check /volume /manifest
