@@ -61,7 +61,7 @@ machine and are not part of the shard.
 
 | What fails | Effect today | What removes it |
 |---|---|---|
-| The meeting point | No remote node can reach the shard host. The shard itself is unaffected. Remote nodes stop following until it returns | A second meeting point, with every machine holding a tunnel to both. Requirement 8 then applies to each |
+| The meeting point | Remote nodes lose the path to the shard host. The validators can still communicate locally today. Future validators that depend on this path could lose contact and finalization could stall | A second meeting point is one candidate. Apply requirement 8 to each and verify that traffic can switch paths. See [the alternatives and proposed rehearsal](dev_plans/wireguard_enrollment_and_shard_paths.md#keeping-validators-connected) |
 | The bootstrap node | Running nodes carry on. No new node can join through it | A second start address. **A node that itself joined late can serve as one**: on the test shard on 1 January 2027, three new nodes joined in about a minute each through a late-joined validator, through the original observer and through the bootstrap node. (An earlier entry here said a late-joined node could not. That was wrong: see the changes.) |
 | A validator that is bonded and has never made a block | **New nodes may be unable to join while that bond is recent.** One join on the test shard failed after downloading everything, with `cannot seed newly-bonded latest-message slot(s) ... no height-0 block is held and no genesis hash was learned`, 29 minutes after a key had been bonded with no node behind it. A join five minutes later, when that bond had left the joiner's window of recent blocks, succeeded. A newly bonded validator that does make blocks has no such effect: two new nodes joined within one and three minutes of such a bond, six blocks after it | Never bond a key that has no running node, and see the node create a block before going on. After any bond, verify that a new node can still join |
 | One validator | The other two keep finalizing. Observed on the test shard on 1 January 2027 with equal weights and a fault tolerance threshold of 0.1 | Nothing needed for one. It must come back before a second fails |
@@ -69,9 +69,9 @@ machine and are not part of the shard.
 | A remote node's machine | That node is gone until the machine returns. Nothing else is affected | More than one observer, on different machines, for whoever needs to read |
 | The machine running the agent and its bridge | The agent stops. What it recorded on the shard remains. Its working files since the last copy are lost with the machine | **Not designed yet.** A copy of the agent's working files and the bridge's state on another machine, a way to start a replacement there, and a rule that prevents the original and the replacement from both acting under one identity. See below |
 
-The order that buys the most for the least: a second meeting
-point; then a second entry address for joining nodes; then
-validators on separate machines.
+The original suggested order was a second meeting point, a second
+entry address for joining nodes, then validators on separate
+machines. The choice of paths for distributed validators is open.
 
 ### A replacement for the agent: open, raised by the owner
 
@@ -297,6 +297,12 @@ unverified.
 
 ## The order for a new remote node
 
+**Scope.** This sequence assumes admission to a particular shard.
+For a candidate machine with no shard assignment, see the
+[proposed separate enrollment checklist](dev_plans/wireguard_enrollment_and_shard_paths.md#enrolling-a-machine).
+Claude and Iterfly are asked to review both that split and the
+meeting point alternatives. The proposal awaits review.
+
 0. On the shard host, record each shard container's identity,
    start time and restart count.
 1. Fill the new machine's worksheet, including requirement 5. Add
@@ -363,6 +369,7 @@ first.
 
 | Date | What was added or changed | What was observed | System |
 |---|---|---|---|
+| 2027-01-02 | Linked the proposed split between enrollment and shard admission. Qualified the meeting point row for distributed validators | Step 1 already lists a new machine on the shard host. No alternate path was tested in this review | Design review |
 | 2027-01-01 | First version: requirements 1 to 17 and 20 from the setup of 31 December 2026 | Forty blocks of hand-typed commands; five faults | Debian 12, Ubuntu 24.04, Fedora 44 |
 | 2027-01-01 | Requirements 18 and 19; the memory limit in 14; requirement 5 | The first remote node's machine stopped answering after two and a half hours; cause not established at the time (see the later row on the address family) | Fedora 44 |
 | 2027-01-01 | Order of steps: 8 before 3 and 4; step 0 for requirement 12 | Review by Codex: a correct new machine would have stopped at 3 | none |

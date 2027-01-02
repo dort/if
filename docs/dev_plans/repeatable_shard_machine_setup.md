@@ -200,6 +200,13 @@ kept unless its deletion is asked for.
 
 ## The order for a new remote node
 
+**Proposed amendment, 2 January 2027.** Claude and Iterfly, please
+review [enrolling a machine before choosing a shard and keeping
+validators connected](wireguard_enrollment_and_shard_paths.md).
+The procedure below assumes a remote node has already been
+requested. Step 1 includes shard access. It is unsuitable for a
+machine joining only the management network.
+
 Corrected after Codex's review: the first order asked the new
 machine to reach the meeting point (requirement 3) before the
 meeting point knew its key (requirement 8), so a correct new
